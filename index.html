@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Codex 连接</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./page.mjs"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32"><path d="m7 10 6 6-6 6m10 0h8"/><circle cx="24" cy="9" r="2.5"/></svg>
+    </div>
+    <div>
+      <h1>Codex 连接</h1>
+      <p>使用本机 Codex CLI 的 ChatGPT 登录</p>
+    </div>
+    <button id="refresh" class="icon" aria-label="刷新当前设置" title="刷新当前设置" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 5v6h-6"/></svg>
+    </button>
+  </header>
+  <section aria-label="当前设置" class="current">
+    <span class="dot" aria-hidden="true"></span><span id="state">正在连接 FduNav…</span>
+    <button class="link" id="settings" disabled>LLM 设置 ↗</button>
+  </section>
+  <section class="panel" aria-label="配置本机连接">
+    <div class="row">
+      <div class="num">1</div>
+      <div class="body">
+        <h2>启动本机连接程序</h2>
+        <p>解压插件包，在解压目录运行 <code>node start.mjs</code>，保持终端开启。Windows 也可以双击 <code>start.cmd</code>。</p>
+        <details>
+          <summary>首次使用或登录失败</summary>
+          <p>安装 Node.js 22 或 24，在终端依次运行以下命令。登录时选择 ChatGPT，完成后再启动连接程序。</p>
+          <pre>npm install -g @openai/codex
+codex login
+codex login status</pre>
+        </details>
+      </div>
+    </div>
+    <div class="row">
+      <div class="num">2</div>
+      <div class="body">
+        <h2><label for="address">连接本机 Codex</label></h2>
+        <div id="enableBox" hidden>
+          <p>读取模型和测试连接前需启用 LLM。启用后原有配置会立即生效。</p>
+          <button id="enable" disabled>启用 LLM</button>
+        </div>
+        <div class="field">
+          <input id="address" aria-label="本机配对地址" type="password" placeholder="粘贴终端显示的 http://127.0.0.1 地址" maxlength="120"
+                 autocomplete="off" spellcheck="false" disabled>
+          <button id="models" disabled>读取模型</button>
+        </div>
+        <div class="field">
+          <select id="model" aria-label="Codex 模型" disabled><option value="">等待读取模型</option></select>
+          <button id="test" disabled>测试连接</button>
+        </div>
+        <p class="hint">测试会发送一条要求回复 OK 的消息，使用少量 Codex 额度。</p>
+      </div>
+    </div>
+    <div class="row">
+      <div class="num">3</div>
+      <div class="body">
+        <h2>用于 FduNav</h2>
+        <p>聊天、通知摘要、日报和其他获准调用模型的插件会通过 Codex 发送内容给 OpenAI，可能包含邮件和个人信息。保存将中断进行中的模型请求。</p>
+        <label id="keyWarning" hidden>
+          <input type="checkbox" id="clear">
+          <span>我已备份旧密钥，同意保存时清除 FduNav 中的 API Key。测试不会清除密钥。</span>
+        </label>
+        <div id="message" role="status" aria-live="polite">等待 FduNav 连接。</div>
+        <div class="actions">
+          <button id="apply" class="primary" disabled>应用到 FduNav</button>
+          <button id="chat" hidden>打开聊天 ↗</button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <footer>本机地址只供这台电脑使用，请勿分享。停用插件后，仍可在 LLM 设置中切换服务或关闭 LLM。</footer>
+</main>
+</body>
+</html>

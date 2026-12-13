@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "local.fdunav.codex",
+  "name": "Codex 连接",
+  "version": "1.0.0",
+  "description": "用本机 Codex CLI 的 ChatGPT 登录为 FduNav 提供聊天、摘要和日报。需启动随包提供的本地连接程序，无需填写 API Key。",
+  "permissions": ["llm"],
+  "pages": [
+    { "id": "connect", "title": "Codex 连接", "icon": "processor", "entry": "index.html" }
+  ]
+}
