@@ -1,91 +1,90 @@
 # Codex 连接 · FduNav Desktop
 
-这是 FduNav Desktop 的独立插件。安装后在 **设置 → LLM** 选择模型来源，原有聊天、通知摘要、日报和获授权的其他插件继续使用 FduNav 的全局模型。插件没有独立的侧栏入口。
+在 **设置 → LLM** 里选择自己的 API Key、用 ChatGPT 登录的 Codex，或关闭 LLM。聊天、通知摘要、日报和获授权的插件沿用 FduNav 的全局模型。安装插件后会保留当前配置，侧栏不会增加入口。
+
+[下载 v1.3.1 安装包 package.zip](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.3.1/package.zip) · [版本说明](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/tag/v1.3.1) · [使用与问题反馈](https://github.com/kgwdonkey/FduNav-Plugin-Codex/issues)
+
+## 安装
+
+- **从 GitHub 安装**。下载上面的 `package.zip`，在 FduNav 中打开「设置 → 插件 → 安装插件 → 从压缩包安装」，选择这个 ZIP，并启用「Codex 连接」。请使用发布页的 `package.zip`，GitHub 自动生成的 Source code 是开发用源码。
+- **已在插件市场安装**。启用插件即可。只有使用 Codex 时，才需要另外下载并解压[同版本安装包](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.3.1/package.zip)来运行助手。
+- **从旧版升级**。先停止旧连接程序，再更新插件和助手。从旧侧栏版本升级后，FduNav 可能要求重新启用插件，因为新版改在「设置 → LLM」显示。
 
 ## 选择模型来源
 
-页面会先显示当前生效的配置。点选另一个选项只会展示相关操作，**不会自动更换模型**。
+页面顶部显示当前生效的配置。三个选项用于查看相应操作，**点选本身不会切换服务**。
 
-- **使用自己的 API Key**。使用 FduNav 原来的模型配置。已保存的服务关闭后，可以直接重新启用。新增或编辑接口地址、密钥及模型时，请进入「原版 LLM 设置」。密钥只在原版设置中输入。使用自己的服务不需要安装、登录或打开 Codex。
-- **使用 Codex**。按下方步骤启动本机连接程序并配对，选定模型并确认启用后，FduNav 才会切换到 Codex。需要可使用 Codex 的 ChatGPT 账号和额度。
-- **关闭 LLM**。点击「确认关闭 LLM」会停用 FduNav 的全局模型，保留已保存的服务和密钥。之后可再次选择已有配置。如需同时停止正在运行的本机连接程序，请点「关闭 Codex」或退出助手。
+| 想做什么 | 操作 |
+| --- | --- |
+| 继续使用自己的 API Key | 保持当前配置即可，无需运行 Codex 或助手。要更换地址、密钥或模型，点「使用自己的 API Key → 打开原版设置」。 |
+| 使用 Codex | 运行本机助手，点「使用 Codex → 启动连接」。完成配对后，再选择模型并确认启用。 |
+| 暂时不用模型 | 点「关闭 LLM → 确认关闭 LLM」。FduNav 会中断当前模型请求，保留已保存的配置和密钥。 |
 
-**关闭 Codex** 只处理 Codex。如果当前使用自己的 API，关闭 Codex 不会关闭该服务。如果当前使用 Codex，则会停用对应的全局连接。助手可以继续待命，之后由你决定是否重新启动。独立运行的手动连接程序请在它自己的窗口按 Ctrl+C 停止。
+**FduNav 只保存一套全局模型配置。** 如果已保存 API Key，请在正式切换到 Codex 前自行备份。启动、配对和单独测试都不会清除密钥。只有勾选「已备份原密钥，同意在切换成功时清除」并通过切换测试，才会清除原密钥。之后要换回原服务，请在原版设置中重新填写。若只是关闭过 LLM，原 API 配置仍在，可直接点「启用已保存的 API 配置」。
 
-FduNav 当前只能保存一套全局模型和密钥。查看不同选项、启动助手、配对或测试都不会删除已保存的密钥。若要把已有密钥的 API 服务正式换成 Codex，请先自行备份密钥。只有勾选授权且测试通过，插件才会在切换时清除原密钥。切换后再用原 API 时，需要在原版设置中重新填写。
+## 首次连接 Codex
 
-## 安装与首次使用 Codex
+1. 打开 FduNav 并完成首次设置。打开 Codex 桌面端，用有 Codex 使用权限和可用额度的 ChatGPT 账号登录。
+2. 将 `package.zip` 完整解压到独立文件夹。Windows 双击 **helper.cmd**，macOS 双击 **helper.command**。看到「助手已待命」后保留窗口，可最小化。
+3. 在 FduNav 打开 **设置 → LLM → 使用 Codex → 启动连接**。助手会读取可用模型并配对。无需粘贴地址、输入 API Key 或指定工作区。
+4. 确认「模型名称」。新配置优先选择 GPT-6.1 Terra，如果账号未列出它，请手动选择可用模型。只想试用时，若全局 LLM 已打开，可先点「测试连接」。
+5. 确定切换时打开「启用」开关，或点「测试并启用 Codex」。切换会发送一条要求只回复 OK 的消息，使用少量额度。测试通过后才保存并切换全局服务。点「打开聊天」即可回到原生聊天页。
 
-1. 打开 FduNav 桌面版并完成首次设置。在「设置 → 插件 → 安装插件 → 从压缩包安装」中选择 **package.zip**，启用「Codex 连接」。从独立侧栏版本升级时请重新确认启用。
-2. 如需使用 Codex，请用 ChatGPT 登录本机 Codex。将 **package.zip** 完整解压到一个独立文件夹，双击 **helper.cmd**（Windows）或 **helper.command**（macOS）。看到「助手已待命」后保留窗口，可以最小化。
-3. 在 **设置 → LLM → 使用 Codex** 中点 **启动连接**，助手会检查登录、读取模型列表并自动配对。若全局 LLM 已开启，可点击「测试连接」检查可用性。
-4. 确认模型后，使用 Codex 面板的启用操作。切换会发送一条只需回复 OK 的测试请求，成功后保存。切换全局服务会中断正在运行的模型任务。
+FduNav 插件页本身不能启动本机进程。**只打开 Codex 或导入 ZIP，助手还没有运行。** 助手运行期间，页面按钮可反复启动或关闭连接。重启电脑或退出助手后，需要再次双击助手文件。插件不添加系统启动项。
 
-助手运行期间可响应后续点击，重新打开 FduNav 也可继续使用。关闭 Codex 桌面端时，独立 CLI 仍可能工作。要退出助手并停止其连接，Windows 可双击 **stop-helper.cmd**，也可以在助手窗口按 **Ctrl+C**，或在解压目录运行 `node helper.mjs --stop`。重启电脑或退出助手后，请再次运行助手。插件不注册系统启动项。
+![设置 → LLM 中的三种选项及 Codex 连接状态，使用模拟数据](https://raw.githubusercontent.com/kgwdonkey/FduNav-Plugin-Codex/v1.3.1/docs/llm-settings.png)
 
-## 如何判断连接状态
+## 关闭与恢复
 
-| 页面提示 | 含义 |
-|---|---|
-| 等待启动 | 尚未配对。确认助手在运行，再点「启动连接」。 |
-| 已配对 / 已关闭 | 已保存本机地址，全局模型尚未切换或已关闭。 |
-| 已连接 | 当前全局配置已指向本机服务，最近检查确认连接程序和 Codex 桌面端运行，CLI 可用且模型仍在列表中。 |
-| 桌面端已退出 | 未检测到 Codex 桌面端。页面会标明独立 CLI 是否可用。重新打开桌面端后会自动复查。 |
-| 连接已断开 / 配对已失效 | 连接程序停止、无法访问或已更换会话。重新启动助手和连接，或刷新后重新配对。 |
-| 桌面端状态未知 / 旧版连接 | 当前平台或旧连接程序无法确认桌面端状态。可用「测试连接」单独检查模型。 |
-| 模型请求失败 / 模型不可用 | 检查登录、权限和额度，或换用账号中其他模型，再测试。 |
+- **关闭 Codex** 会停止助手管理的当前连接，并暂停 Codex 状态检查。使用自己的 API 时，该服务会继续工作。如果全局模型正在使用 Codex，插件会同时停用它。再次使用时，点「使用 Codex → 启动连接」。
+- **关闭 LLM** 只控制 FduNav 的全局模型开关。若还想停止本机连接，请同时关闭 Codex 或退出助手。
+- **退出助手** 可在 Windows 双击 `stop-helper.cmd`，也可在助手窗口按 Ctrl+C，或在解压目录运行 `node helper.mjs --stop`。用 `start.cmd` 或 `start.command` 独立启动的连接需在它自己的窗口按 Ctrl+C。
+- **卸载插件** 前，先切回需要的模型服务或关闭全局 LLM，再退出助手。停用或卸载插件不会自动还原旧配置。
 
-查看 Codex 面板、全局 LLM 已开启且有有效的本机地址时，正常约每 3 秒检查一次本机连接。成功状态约 6 秒未得到新结果即失效，离线后会降低重试频率。登录和模型列表在本机短时缓存。检查不会发起模型生成请求，实际可否推理由「测试连接」或下一次模型请求确认。
+## 连接状态
 
-点 **原版 LLM 设置** 可查看其他模型配置、网页搜索、用量和记忆。切换到其他设置标签后再回到 LLM，即可再次使用 Codex 控制区。旧宿主若无法直接切换，可在插件管理暂时禁用本插件。
+| 页面提示 | 含义与处理 |
+| --- | --- |
+| 等待启动 / 助手未响应 | 先运行同一版本的助手，确认 FduNav 已打开，再点「启动连接」。 |
+| 已配对 | 已取得本机地址。查看顶部的当前配置，确认是否还需要启用 Codex。 |
+| 已连接 | 当前全局模型指向本机连接，最近检查确认桌面端、CLI 和所选模型可用。实际推理还取决于网络、权限和额度。 |
+| 桌面端已退出 | 未检测到 Codex 主窗口。独立 CLI 可能仍可用，页面会提示。重新打开桌面端后会自动复查。 |
+| 连接已断开 / 配对已失效 | 连接程序停止、暂时不可达或已更换会话。检查助手，重新启动连接或刷新。 |
+| 旧版连接 / 桌面端状态未知 | 当前程序无法确认桌面端状态。请更新助手或单独测试连接。 |
+| 模型不可用 / 模型请求失败 | 点击「获取模型」核对模型列表，检查登录与额度后重新测试。 |
+
+Codex 面板可见、全局 LLM 已启用且已有配对时，通常每 3 秒检查一次，约 6 秒没有新结果就撤销上次的在线标记。失败后会降低重试频率。状态检查不会发起模型生成。使用自有 API 或关闭 LLM 时，留在相应选项下无需检测 Codex。
+
+## 常见问题
+
+**找不到三种选项，或 LLM 标签是灰色的。** 请确认插件已启用，并已完成 FduNav 的登录和消息偏好设置。整窗主题可能自行绘制设置页。可从 FduNav 托盘菜单选择「管理插件」，在原生设置里先打开一次「消息偏好」，再点「LLM」。使用映景壁纸时也可从「设置 → 插件 → 打开 FduNav 插件管理」进入。
+
+**要编辑自己的密钥、网页搜索、用量或记忆。** 点右上角「原版 LLM 设置」。离开 LLM 标签再回来即可重新进入插件界面。若旧版宿主不支持直接切换，可临时停用本插件。
+
+**助手找不到 Codex 或登录失败。** Windows 会先查找已安装的 CLI，找不到时可尝试使用正在运行的 Microsoft Store 版 Codex 内置 CLI。若需单独安装，请参阅[官方 Codex CLI 文档](https://developers.openai.com/codex/cli/)，用 `codex login status` 检查登录方式，必要时执行 `codex login` 并选择 ChatGPT。Codex 模式不接受 CLI 的 API Key 登录，这不影响 FduNav 自己的 API Key 模式。
+
+**双击助手没有启动。** 可安装 [Node.js](https://nodejs.org/) 22 或 24 后，在解压目录执行 `node helper.mjs`。macOS 解压丢失执行位时也可运行 `sh helper.command`。Windows 便携版请先打开 FduNav，多个安装同时运行时可设置 `FDUNAV_INSTALL_DIR` 指向 FduNav.exe 所在目录。
+
+**需要直接启动或手动配对。** 退出助手后，双击 `start.cmd` 或 `start.command`，按提示安装、登录和配对。直接启动时若缺少 CLI，程序会先询问是否下载 npm 官方平台包 0.177.4，校验 SHA-512 后解压到用户目录。也可以运行 `node start.mjs --manual`，把终端显示的完整地址粘贴到「使用 Codex → 接口地址」。
 
 ## 可选设置
 
-- **换模型**。在「设置 → LLM → 使用 Codex」中点「获取模型」，从「模型名称」中选择并点「保存」。新配置预选 `gpt-6.1-terra`，已有明确选择会保留。若账号未列出 Terra，需手动选一个可用模型。旧配置的 `codex-default` 别名优先使用 Terra，缺少时继续采用 CLI 的默认模型。
-- **换工作区**。默认在独立临时目录下运行。连接后展开「工作区 · 自动」，点「选择文件夹」。系统选择器只接受本机可信目录，新请求生效，重启保留。「恢复自动」会忘记所选目录。目录失效时回到临时目录。这里只设定 Codex 会话的工作目录，不会自动读取项目内容，也不授予文件修改或命令权限。
-- **提示词与响应上限**。在「常规」中调整响应上限，或展开提示词分组编辑，按原版的回转箭头恢复默认值。点「保存」保留修改。已有连接只修改这些字段不会调用模型。另一个页面改动同一字段时会提示刷新。
-- **原有设置**。全局切换会中断运行中的模型任务。提示词、工具说明和响应上限保留。旧密钥不会用于测试。请自行备份它，只有勾选确认并测试通过后才会在保存时清除。插件无法读出或恢复原密钥。若启用测试失败，会尝试恢复之前的关闭状态，并检查是否有其他页面同时更改了设置。
-- **使用范围**。原生聊天和重试、校园工具往返、对话压缩与记忆候选、检索答案核对与修订、通知摘要及相关性、日报提取和建议、获 `llmGenerate` 授权的插件与组件都走同一全局连接。检索、邮件、校园认证、数据读取和工具审批继续由 FduNav 处理，独立服务的凭据要求不变。
-- **图标与外观**。设置页使用 [ChatGPT 官方网站图标](https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon.6a33781f61.svg) 标识登录服务。图标和名称归 OpenAI 所有，详见 [OpenAI 品牌指南](https://openai.com/brand/)。本插件由第三方独立开发。
+- 默认使用只读临时工作区。配对后展开「工作区」可选择本机文件夹或恢复自动。手动模式可用 `node start.mjs --workspace "/absolute/path"` 指定目录，使用 `--workspace auto` 重置。
+- 已连接时可调整响应上限、提示词和工具说明。只修改这些字段时，保存不会调用模型。旧版 `codex-default` 优先使用 Terra，缺少时沿用 CLI 的默认模型。
+- `FDUNAV_CODEX_PORT` 可替换默认端口 46357。`FDUNAV_CODEX_BIN` 和 `FDUNAV_CLI_BIN` 可分别指定官方 Codex CLI 和 FduNav CLI 的绝对路径。使用自定义配置目录时，助手与 FduNav 的 `FDUNAV_USER_DATA_DIR` 需保持一致。
 
-## 无法自动连接时
+## 数据与权限
 
-1. 请确保插件和解压目录来自**同一版本**，FduNav 没有进入安全模式。若多个安装同时运行，可指定 `FDUNAV_INSTALL_DIR`。Windows 便携版应先打开 FduNav。若找不到运行环境，请安装 [Node.js 24](https://nodejs.org/) 或 22。macOS 解压丢失执行位时可在目录下运行 `sh helper.command`，也可运行 `node helper.mjs`。
-2. 如需直接启动、安装或登录，可退出助手后双击 **start.cmd** 或 **start.command**，按提示完成配对。也可运行 `node start.mjs --manual`，将窗口显示的本机地址粘贴到「设置 → LLM → 使用 Codex → 接口地址」。手动模式可用启动参数指定工作区，不支持从页面调用文件夹选择器。请勿公开配对地址。
-3. 确认 ChatGPT 账号有权限和额度。模型目录可能来自缓存，列出模型不代表有推理权限。遇到未授权请核对官方 [Codex CLI](https://developers.openai.com/codex/cli/) 登录，可通过 `codex login status` 检查，按需用 `codex login` 重新认证。API Key 登录会被拒绝。需要保留其他登录时，可单独设置 `CODEX_HOME` 后在同一终端登录和启动。
-4. 助手仅使用已安装的 Codex，不会自动下载安装。Windows 上找不到独立 CLI 时，可尝试使用已打开的 Microsoft Store 版 Codex 内置的 CLI，此时需要保持桌面端打开。使用直接启动方式时，缺少 CLI 可确认从 npm 官方仓库下载 0.177.4 对应平台压缩包。程序按固定 SHA-512 校验，用系统 tar 解压到用户目录 `.fdunav-codex`。也可以自行运行 `npm install -g @openai/codex@0.177.4`。部分 App Server 字段为实验接口。
+插件仅声明 `llm` 设置权限。自有 API 的密钥由 FduNav 原版设置管理。助手通过 FduNav 命令行核对本插件的启停请求，只处理自己管理的连接。它不读取登录令牌文件，不接收任意命令或程序路径。
 
-高级选项适用于手动模式和故障排查。
+**启用 Codex 后，模型请求会经 Codex 发往 OpenAI。** 内容可能包括聊天历史、个人偏好、邮件、课表、通知、工具结果和获授权插件提供的数据。校园身份认证、实际工具执行和审批仍由 FduNav 处理。每次请求使用独立只读临时会话，连接程序不记录请求和回复正文。
 
-| 选项 | 用途 |
-|---|---|
-| `node start.mjs --workspace "/absolute/path"` | 指定本机目录，Windows 可用 `"D:\Notes"`。 |
-| `node start.mjs --workspace auto` | 清除保存的工作目录。 |
-| `FDUNAV_CODEX_PORT` | 端口冲突时替换默认的 46357，修改后重新配对。 |
-| `FDUNAV_CODEX_BIN` | 指定官方 CLI 可执行文件或 npm 的 codex.js 绝对路径。 |
-| `FDUNAV_INSTALL_DIR` | Windows 版 FduNav.exe 所在的安装目录。 |
-| `FDUNAV_CLI_BIN` | 指定兼容的 FduNav CLI 可执行文件绝对路径。 |
-| `FDUNAV_USER_DATA_DIR` | 自定义配置目录时，请让助手与 FduNav 使用相同的绝对路径。 |
+连接程序只监听本机 IPv4 回环地址。配对路径保存在用户目录的 `.fdunav-codex/pairing` 和本机插件存储中，启用后还会写入全局模型地址。知道地址的本机程序也能消耗额度，请勿分享完整地址或包含它的截图。工作区路径保存在 `.fdunav-codex/workspace.json`，插件页只显示目录名。
 
-## 数据和权限
+## 开发与验证
 
-- 插件只声明 `llm` 设置权限，不申请邮件、校园账号或网络访问权限。助手监听本插件的本机存储文件变动，再通过 FduNav 命令行核对启用状态和本次请求，只响应启动和停止当前助手所管理的连接。它不接收命令行、程序名、脚本或文件路径。桌面端检查只返回运行状态。连接程序不读取账号令牌文件。Codex 模式通过官方 CLI 的标准输入输出协议验证 ChatGPT 登录，不接受 CLI 的 API Key 登录。自有 API 模式直接由原版 FduNav 提供。
-- 启用 Codex 会改变 FduNav 的全局 LLM 配置。模型请求可能含有聊天历史、个人偏好、邮件、课表、通知、工具结果或其他插件提供的内容，**会经 Codex 发往 OpenAI**，受账号的数据政策和额度限制。仅在允许处理这些数据时使用。程序不会主动同步校园数据。
-- 连接程序只监听本机 IPv4 回环地址，拒绝网页来源和带 Authorization 的请求。随机配对路径仅在这台电脑上使用，保存在用户目录的 `.fdunav-codex/pairing`，配对后也会保存在 FduNav 的插件存储中，启用 Codex 后才写入全局模型配置。完整工作区路径只保存在本机的 `.fdunav-codex/workspace.json`，传给 Codex 会话。插件页只收到文件夹名称。不要分享地址或包含它的截图。拥有本机访问权且知道地址的程序也能消耗额度。只安装可信插件，特别是有 LLM 设置权限的插件。
-- 每次请求创建独立的只读临时会话，关闭环境访问、Shell、应用、插件和网页搜索，检查 MCP 隔离状态。连接程序不记录请求正文或回复。宿主及 Codex 自身仍按各自的数据策略处理信息。请在受信任的个人电脑上使用。
-- 停用或删除插件不会自动撤销全局设置。先在 **设置 → LLM** 关闭 LLM 或恢复其他服务，再停止连接程序。如设置页还显示之前的内容，请重启 FduNav 后再修改。要更换配对地址，停止程序并移走配对文件，重启后重新配对。
-- 仅适配 FduNav 使用的文本与工具请求。每轮至多返回一个工具请求，交由宿主执行并回传结果。若模型未标记最终文本的阶段，程序等待完整文本到达后再发送，以免将过程说明混入答案。
+本插件采用 [FduNav 插件 API 1](https://github.com/CPJiNan/FduNav-Desktop/blob/da0a099896dc5b92ed1383811c59a75700052b71/src/shared/plugins.ts)，替换 `settings.llm` 视图。使用 [FduNav 命令行](https://github.com/CPJiNan/FduNav-Desktop/blob/da0a099896dc5b92ed1383811c59a75700052b71/docs/cli.md) 配对，通过 [Codex App Server](https://developers.openai.com/codex/app-server/) 连接模型。部分协议字段仍为实验接口。只适配 FduNav 使用的文本和工具请求，每轮最多返回一个工具请求。
 
-## 实现依据
+在源码根目录运行 `python build.py` 构建 `package.zip`。已在 Windows 上测试，macOS 的完整流程尚未实机验证。参阅[验证记录](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/TESTING.md)、[功能覆盖](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/COVERAGE.md)和[其他插件接入指南](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/integrations/README.md)。
 
-核对版本为 [FduNav-Desktop da0a099](https://github.com/CPJiNan/FduNav-Desktop/tree/da0a099896dc5b92ed1383811c59a75700052b71)。[插件发布规范](https://github.com/CPJiNan/FduNav-Desktop/blob/da0a099896dc5b92ed1383811c59a75700052b71/docs/development.md) 要求压缩包根目录含 `plugin.json` 和本地 HTML 入口。[插件 API 1](https://github.com/CPJiNan/FduNav-Desktop/blob/da0a099896dc5b92ed1383811c59a75700052b71/src/shared/plugins.ts) 提供 LLM 设置服务，未提供模型供应商注册或启动进程的接口。独立连接程序负责把宿主的 Chat Completions 请求转换成 [Codex App Server](https://developers.openai.com/codex/app-server/) 的临时会话。插件页通过宿主测试并保存本机地址，不需要修改 FduNav。
-
-自动配对使用 [FduNav 官方命令行](https://github.com/CPJiNan/FduNav-Desktop/blob/da0a099896dc5b92ed1383811c59a75700052b71/docs/cli.md) 进行插件安装、插件存储和 LLM 设置操作。详见仓库中的 TESTING.md 和 COVERAGE.md。
-
-## 与其他插件配合
-
-已获得 `llmGenerate` 授权并使用宿主模型的插件会跟随全局连接。调用方无需知道本插件的 ID、端口或配对地址。可复用的生成、流式输出与取消示例见源码的 [接入指南](integrations/README.md)。`runtime.json` 集中维护模型偏好、配对和功能开关，插件不从网络加载扩展代码。
-
-## 原版界面资源
-
-`native/` 保留了上游四份原始 CSS、图标路径、字段说明、默认提示词和对应许可证。原版资源采用 GNU AGPL v3，出处和同步方式见 [NOTICE](native/NOTICE.md) 与 [LICENSE](native/LICENSE)。表单使用插件消息接口读写设置，保留原应用内的业务页面和权限检查。升级宿主版本时请按 TESTING.md 校验界面及兼容性。
+这是独立开发的第三方插件。原版样式、图标路径和提示词来自 FduNav Desktop，保留 [GNU AGPL v3 许可](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/native/LICENSE)和[来源说明](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/native/NOTICE.md)。ChatGPT 名称和[服务图标](https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon.6a33781f61.svg)归 OpenAI 所有。
