@@ -1,75 +1,53 @@
-:root {
-  color-scheme: light dark;
-  --canvas: light-dark(#f5f7fa, #242529);
-  --paper: light-dark(#fff, #2c2d32);
-  --ink: light-dark(#212733, #e9eaee);
-  --sub: light-dark(#5c6473, #bac1cf);
-  --line: light-dark(#dde2ea, #464954);
-  --accent: light-dark(#2c5fc8, #a2bfff);
-  --bluewash: light-dark(#eaf1ff, #303e58);
-  --ok: light-dark(#087251, #79dbb6);
-  --error: light-dark(#b02438, #ff96a6);
-  background: var(--canvas);
-  color: var(--ink);
-  font: 14px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-}
-* { box-sizing: border-box }
+/* Plugin-only additions. Shared controls are styled by the unmodified upstream CSS. */
 [hidden] { display: none !important }
-body, p, h1, h2 { margin: 0 }
-main { max-width: 780px; margin: auto; padding: clamp(14px, 3.2vw, 32px) }
-header, .current, .field, .actions, #keyWarning { display: flex; align-items: center; gap: 10px }
-header { gap: 14px; margin-bottom: 20px }
-h1 { font-size: 23px; line-height: 1.4; letter-spacing: -.025em }
-h2 { font-size: 16px; margin-bottom: 5px }
-p, footer { color: var(--sub) }
-svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
-.mark, .num, .icon { display: grid; place-items: center; flex: none }
-.mark { background: #2357be; color: #fff; width: 48px; height: 48px; border-radius: 14px }
-.mark svg { width: 32px; height: 32px; stroke-width: 2.3 }
-.icon { margin-left: auto; width: 36px; padding: 0; background: transparent }
-.current { font-size: 13px; padding: 8px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sub); flex: none }
-.active .dot { background: var(--ok) }
-#state { overflow-wrap: anywhere }
-.link { margin-left: auto; padding: 0; border: none; color: var(--accent); min-height: 28px }
-.panel { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 4px 16px #152c5406 }
-.row { display: flex; align-items: flex-start; gap: 14px; padding: 20px clamp(16px, 3vw, 26px) }
-.row + .row { border-top: 1px solid var(--line) }
-.body { flex: 1; min-width: 0 }
-.num { background: var(--bluewash); color: var(--accent); font: 600 14px system-ui; border-radius: 50%; width: 26px; height: 26px }
-code, pre { font: 13px/1.65 "Cascadia Code", Consolas, monospace; color: var(--ink); background: var(--canvas); padding: 2px 5px; border-radius: 5px }
-pre { padding: 10px 14px; overflow: auto; margin-bottom: 0 }
-summary { cursor: pointer; color: var(--accent); width: fit-content; margin-top: 8px; font-size: 13px }
-details[open] summary { margin-bottom: 6px }
-button, input, select {
-  color: inherit; font: inherit; min-width: 0; border: 1px solid var(--line); border-radius: 9px;
-  padding: 7px 13px; background: var(--paper); min-height: 38px;
+html { scrollbar-width: thin; scrollbar-color: var(--color-border-default) transparent }
+body { background: var(--panel-bg) }
+.address-field { margin-bottom: var(--space-4) }
+.mode-picker, .connector {
+  margin-bottom: var(--space-5); padding-bottom: var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border-subtle);
 }
-button { font-weight: 550; cursor: pointer; white-space: nowrap; flex: none }
-button:hover:enabled { background: var(--bluewash); border-color: var(--accent); color: var(--accent) }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-:disabled { opacity: .58; cursor: default }
-.field { margin-top: 10px }
-.field input, select { width: 100%; flex: 1; background: var(--canvas) }
-.field input::placeholder { color: var(--sub); font-size: 13px }
-#enableBox { margin: 10px 0; padding: 12px; background: var(--bluewash); border-radius: 10px }
-#enable { margin-top: 8px }
-#keyWarning { align-items: flex-start; margin-top: 12px; background: light-dark(#fff5e1,#433928); color: light-dark(#814700,#ffd393); padding: 10px; border-radius: 8px }
-#clear { min-height: 0; width: 16px; height: 16px; margin: 3px 0 0; flex: none; accent-color: var(--accent) }
-#message { margin: 12px 0; padding-left: 10px; border-left: 3px solid; color: var(--sub); overflow-wrap: anywhere }
-#message[data-tone="ok"] { color: var(--ok) }
-#message[data-tone="error"] { color: var(--error) }
-.primary { background: var(--accent); border-color: var(--accent); color: var(--paper) }
-.primary:disabled { background: var(--canvas); border-color: var(--line); color: var(--sub); opacity: 1 }
-footer, .hint { font-size: 13px; margin-top: 12px }
-.actions { flex-wrap: wrap }
-@media (max-width: 510px) {
-  .row { gap: 9px; padding: 16px 12px }
-  .field { flex-wrap: wrap; gap: 6px }
-  .field input, select { flex-basis: 150px }
-  .field button { padding-inline: 10px }
-  .mark { width: 40px; height: 40px }
-  header { gap: 9px }
-  h1 { font-size: 20px }
-  header p { font-size: 12px }
+.connection-controls, .connector-actions {
+  display: flex; gap: var(--space-2); align-items: center;
 }
+.connection-controls { flex-wrap: wrap; justify-content: space-between }
+.connector-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end }
+#mode-heading { margin: 0; font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold) }
+#effective { margin: var(--space-2) 0 var(--space-3); font-size: var(--font-size-sm); overflow-wrap: anywhere }
+.mode-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--space-2) }
+.mode-options button { min-width: 0; padding-inline: var(--space-2); overflow-wrap: anywhere }
+.mode-options button[aria-pressed=true] {
+  border-color: var(--color-accent); color: var(--color-action);
+  background: var(--color-bg-hover); box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+.api-summary {
+  display: grid; grid-template-columns: auto minmax(0,1fr); gap: var(--space-3) var(--space-5);
+  font-size: var(--font-size-sm); margin: 0;
+}
+.api-summary dt { font-weight: var(--font-weight-medium) }
+.api-summary dd { margin: 0; overflow-wrap: anywhere }
+#configure-api {
+  padding: 0; border: 0; background: transparent; color: var(--color-action);
+  text-decoration: underline; text-underline-offset: .2em;
+}
+#configure-api:hover { color: var(--color-accent-hover) }
+.mode-panel p, #mode-notice { margin: var(--space-3) 0; font-size: var(--font-size-sm); overflow-wrap: anywhere }
+#mode-notice[role=alert] { color: var(--color-danger) }
+#state { font-weight: var(--font-weight-semibold); overflow-wrap: anywhere }
+#state[data-online=true] { color: var(--color-success) }
+#connection-note {
+  margin: var(--space-2) 0 0; font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal); overflow-wrap: anywhere;
+}
+#connection-note[role=alert] { color: var(--color-danger) }
+@media (max-width: 480px) {
+  .mode-options { grid-template-columns: 1fr }
+  .connector .connector-actions { width: 100% }
+  .connector-actions button:not(.icon-button) { flex: 1 0 auto; padding-inline: var(--space-2) }
+}
+.llm-prompt-toolbar label, .llm-prompt-toggle span { overflow-wrap: anywhere }
+#message { margin-top: var(--space-3); overflow-wrap: anywhere }
+#privacy { line-height: var(--line-height-normal) }
+.agent-settings > .llm-actions { margin-top: var(--space-4) }
+#workspace-section .llm-actions { margin-top: var(--space-3); justify-content: flex-start }
+#workspace-section .llm-prompt-section { margin-top: 0 }

@@ -1,0 +1,460 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { installPage, publishPair } from '../bridge/desktop.mjs'
+import { id, manifest, provider, bridgeKey, folderKey } from '../profile.mjs'
+import { launchConnector, stopConnector } from '../connector.mjs'
+
+const helper = fileURLToPath(new URL('../helper.mjs', import.meta.url))
+const { launchRequest, launchReply } = provider.storage
+const start = () => ({ action: 'start', nonce: randomUUID(), time: Date.now() })
+const normal = { safeMode: false, installed: [{ manifest, enabled: true }] }
+
+async function until(check, timeout = 6000) {
+  const end = Date.now() + timeout
+  do {
+    const value = check()
+    if (value) return value
+    await sleep(30)
+  } while (Date.now() < end)
+  assert.fail('Timed out waiting for ' + check)
+}
+
+async function free(port = 0) {
+  const probe = createServer()
+  probe.listen(port, '127.0.0.1')
+  await once(probe, 'listening')
+  const selected = probe.address().port
+  probe.close()
+  await once(probe, 'close')
+  return selected
+}
+
+async function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'fdunav 助手测试 '))
+  const file = join(root, 'plugins', 'storage', id + '.json')
+  const host = join(root, 'host.cjs')
+  const codex = join(root, 'codex.js')
+  const log = join(root, 'calls.txt')
+  const port = await free()
+  const env = { ...process.env, USERPROFILE: root, HOME: root, TMPDIR: root, TEMP: root, TMP: root, APPDATA: root,
+    FDUNAV_CODEX_PORT: String(port), FDUNAV_CLI_BIN: host + '.mjs', FDUNAV_CODEX_BIN: codex,
+    FDUNAV_USER_DATA_DIR: root, FIXTURE_FILE: file, FIXTURE_LOG: log }
+  const config = (state = normal, mode = '') => writeFileSync(join(root, 'config.json'), JSON.stringify({ state, mode }))
+  config()
+  const storage = () => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  const write = (key, value) => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file + '.tmp', JSON.stringify({ ...storage(), [key]: value }))
+    renameSync(file + '.tmp', file)
+  }
+  const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
+  writeFileSync(host + '.mjs', "import './host.cjs'")
+  const setup = [
+    "const assert = require('node:assert/strict')",
+    "const { appendFileSync, readFileSync, writeFileSync, renameSync } = require('node:fs')",
+    "const { state, mode } = require(process.env.FDUNAV_USER_DATA_DIR + '/config.json')",
+    "const record = line => appendFileSync(process.env.FIXTURE_LOG, line + '\\n')",
+    "process.on('uncaughtExceptionMonitor', error => record(error.stack))"
+  ]
+  writeFileSync(host, [...setup,
+    "const [domain, action, flag] = process.argv.slice(2)",
+    "const file = process.env.FIXTURE_FILE",
+    "assert.equal(domain, 'plugins')",
+    "let data = null",
+    "if (action === 'get') { data = state; record('get') }",
+    "else {",
+    "  assert.equal(flag, '--stdin')",
+    "  const {id, key, value} = JSON.parse(readFileSync(0,'utf8'))",
+    "  assert.equal(id,'local.fdunav.codex')",
+    "  const store = JSON.parse(readFileSync(file,'utf8'))",
+    "  if (action === 'storage-get') {",
+    "    assert.ok(['launcher-request-v1','desktop-v1','folder-request-v1'].includes(key))",
+    "    data = mode === 'mismatch' ? { ...store[key], path: 'ignored' } : store[key]",
+    "    record(key === 'launcher-request-v1' ? 'read' : 'read ' + key)",
+    "    if (mode === 'replace' && key === 'desktop-v1' && data?.managedByHelper) {",
+    "      const replacement = { ...data, session: require('node:crypto').randomUUID() }",
+    "      delete replacement.managedByHelper",
+    "      writeFileSync(file, JSON.stringify({ ...store, [key]: replacement }))",
+    "    }",
+    "    if (mode === 'late-folder' && key === 'folder-request-v1') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,2600)",
+    "  } else {",
+    "    assert.equal(action, 'storage-set')",
+    "    assert.ok(['desktop-v1','launcher-reply-v1','folder-request-v1'].includes(key))",
+    "    writeFileSync(file + '.host', JSON.stringify({ ...store, [key]: value }))",
+    "    renameSync(file + '.host',file)",
+    "    record(value === null ? 'clear ' + key : value.status || key)",
+    "  }",
+    "}",
+    "console.log(JSON.stringify({ok:true,data}))"
+  ].join('\n'))
+  writeFileSync(codex, [...setup,
+    "assert.equal(process.argv[2],'app-server')",
+    "require('node:readline').createInterface({ input: process.stdin }).on('line', line => {",
+    "  const { id, method } = JSON.parse(line)",
+    "  record(method)",
+    "  const answer = result => console.log(JSON.stringify({ id,result }))",
+    "  if (method === 'initialize') answer({})",
+    "  else if (method === 'initialized') return",
+    "  else if (method === 'account/read') answer({ account: mode === 'login' ? null : { type:'chatgpt' } })",
+    "  else if (method === 'model/list') {",
+    "    if (mode === 'crash') process.exit(2)",
+    "    if (mode === 'hang') return",
+    "    setTimeout(() => answer({data:[{model:'gpt-6.1-terra'}]}), mode === 'slow' ? 1600 : 20)",
+    "  } else assert.fail('no inference expected')",
+    "})"
+  ].join('\n'))
+  const children = []
+  function run() {
+    const child = spawn(process.execPath, [helper, '--stop-on-eof'], { env, cwd: root, windowsHide: true })
+    let output = ''
+    child.stdout.on('data', chunk => { output += chunk })
+    child.stderr.on('data', chunk => { output += chunk })
+    const exited = once(child, 'close')
+    const stop = async () => {
+      child.stdin.end()
+      const [code] = await exited
+      assert.equal(code, 0, output)
+    }
+    children.push({ child, exited })
+    return { child, stop, output: () => output, ready: () => until(() => output.includes('已待命')) }
+  }
+  t.after(async () => {
+    for (const { child, exited } of children) {
+      if (child.exitCode === null) child.kill()
+      await exited
+    }
+    rmSync(root, { force: true, recursive: true, maxRetries: 5 })
+  })
+  return { root, file, port, env, host, run, calls, config, storage, write, client: { write, read: key => storage()[key] } }
+}
+
+test('idle helper ignores old, malformed, expired, foreign and replayed signals and opens no HTTP port', async t => {
+  const f = await fixture(t)
+  const previous = start()
+  f.write(launchRequest, previous)
+  const helper = f.run()
+  await helper.ready()
+  const second = f.run()
+  await second.stop()
+  assert.match(second.output(), /已在运行/)
+  for (const request of [
+    { ...previous, time: Date.now() }, { ...start(), path: 'bad' }, { ...start(), action: 'exec' },
+    { ...start(), nonce: [randomUUID()] }, { ...start(), time: Date.now() - 10001 },
+    { ...start(), time: Date.now() + 60000 }
+  ]) {
+    f.write(launchRequest, request)
+    await sleep(600)
+  }
+  writeFileSync(join(dirname(f.file), 'other.json'), JSON.stringify({ [launchRequest]: start() }))
+  await sleep(600)
+  assert.deepEqual(f.calls(), [])
+  assert.equal(existsSync(join(f.root, '.fdunav-codex')), false)
+  await free(f.port)
+  await helper.stop()
+})
+
+test('button uses only the host CLI for writes, pairs before ready, reuses the session, and stops with the helper', async t => {
+  const f = await fixture(t)
+  const helper = f.run()
+  await helper.ready()
+  const pair = await launchConnector(f.client, 'helper.cmd')
+  assert.equal(f.storage()[bridgeKey].session, pair.session)
+  assert.equal(f.storage()[launchReply].session, pair.session)
+  assert.deepEqual(f.calls(), ['get','read','starting','initialize','initialized','account/read','model/list',
+    'get','read','desktop-v1','ready'])
+  assert.equal(helper.output().includes(pair.address), false)
+  assert.match(helper.output(), /连接程序已启动并配对/)
+  assert.doesNotMatch(helper.output(), /已连接/)
+  const earlier = f.storage()[launchRequest]
+  const again = await launchConnector(f.client, 'helper.cmd')
+  assert.deepEqual(pair, again)
+  assert.equal(f.calls().filter(call => call === 'model/list').length, 1)
+  const before = f.calls()
+  f.write(launchRequest, { ...earlier, time: Date.now() })
+  await sleep(800)
+  assert.deepEqual(f.calls(), before)
+  await helper.stop()
+  await free(f.port)
+  const restarted = f.run()
+  await restarted.ready()
+  await sleep(600)
+  assert.deepEqual(f.calls(), before)
+  const next = await launchConnector(f.client, 'helper.cmd')
+  assert.equal(next.address, pair.address)
+  assert.notEqual(next.session, pair.session)
+  await restarted.stop()
+})
+
+test('safe mode, disabled or replaced plugin and mismatched host storage cannot start a bridge', async t => {
+  const f = await fixture(t)
+  const helper = f.run()
+  await helper.ready()
+  for (const state of [
+    { ...normal, safeMode: true },
+    { ...normal, installed: [{ manifest, enabled: false }] },
+    { ...normal, installed: [{ manifest: { ...manifest, version: '1.2.0' }, enabled: true }] },
+    { ...normal, installed: [{ manifest: { ...manifest, id: 'other' }, enabled: true }] }
+  ]) {
+    const count = f.calls().length
+    f.config(state)
+    f.write(launchRequest, start())
+    await until(() => f.calls().length > count)
+    assert.equal(f.calls().at(-1), 'get')
+  }
+  f.config(normal, 'mismatch')
+  f.write(launchRequest, start())
+  await until(() => f.calls().includes('read'))
+  await sleep(300)
+  assert.deepEqual(f.calls(), ['get','get','get','get','get','read'])
+  assert.equal(f.storage()[launchReply], undefined)
+  await free(f.port)
+  await helper.stop()
+})
+
+test('the page stops only its current managed session, retires earlier starts and can start again', async t => {
+  const f = await fixture(t)
+  const helper = f.run()
+  await helper.ready()
+  const pair = await launchConnector(f.client, 'helper.cmd')
+  assert.equal(pair.managedByHelper, true)
+  const original = f.storage()[bridgeKey]
+  await assert.rejects(stopConnector(f.client, { ...pair, session: randomUUID() }), /其他方式/)
+  assert.equal(f.storage()[launchReply].error, 'unmanaged')
+  f.write(bridgeKey, { ...original, managedByHelper: false })
+  await assert.rejects(stopConnector(f.client, pair), /其他方式/)
+  assert.equal(f.storage()[bridgeKey].managedByHelper, false)
+  f.write(bridgeKey, original)
+  const invalid = { ...start(), action: 'stop', session: pair.session, command: 'ignored' }
+  f.write(launchRequest, invalid)
+  await sleep(650)
+  assert.notEqual(f.storage()[launchReply].nonce, invalid.nonce)
+  const earlier = start()
+  assert.equal(await stopConnector(f.client, pair), true)
+  assert.deepEqual(f.storage()[launchReply], { nonce: f.storage()[launchRequest].nonce, status: 'stopped', session: pair.session })
+  assert.equal(f.storage()[bridgeKey], null)
+  assert.equal(helper.child.exitCode, null)
+  const before = f.calls()
+  f.write(launchRequest, earlier)
+  await sleep(700)
+  assert.deepEqual(f.calls(), before)
+  await free(f.port)
+  const another = await launchConnector(f.client, 'helper.cmd')
+  assert.notEqual(another.session, pair.session)
+  assert.equal(another.address, pair.address)
+  f.config(normal, 'replace')
+  assert.equal(await stopConnector(f.client, another), true)
+  assert.notEqual(f.storage()[bridgeKey].session, another.session)
+  assert.equal(f.storage()[bridgeKey].managedByHelper, undefined)
+  await free(f.port)
+  await helper.stop()
+})
+
+test('independent pairings never grant helper stop authority, even with a forged management flag', async t => {
+  const f = await fixture(t)
+  const helper = f.run()
+  await helper.ready()
+  const listener = createServer()
+  listener.listen(f.port, '127.0.0.1')
+  await once(listener, 'listening')
+  try {
+    const url = 'http://127.0.0.1:' + f.port + '/' + 'a'.repeat(32) + '/v1'
+    const pair = await publishPair(f.client, url, ['codex-default','gpt-6.1-terra'], {}, randomUUID())
+    assert.equal(Object.hasOwn(pair, 'managedByHelper'), false)
+    assert.deepEqual(f.storage()[bridgeKey], pair)
+    f.write(bridgeKey, { ...pair, managedByHelper: true })
+    await assert.rejects(stopConnector(f.client, provider.parsePair(f.storage()[bridgeKey])), /其他方式/)
+    assert.equal(f.storage()[launchReply].error, 'unmanaged')
+    assert.equal(f.storage()[bridgeKey].session, pair.session)
+    assert.equal(listener.listening, true)
+    assert.equal(f.calls().includes('initialize'), false)
+  } finally { listener.close() }
+  await helper.stop()
+})
+
+test('workspace refresh preserves management and an outstanding folder request cannot republish after stop', async t => {
+  const f = await fixture(t)
+  const config = join(f.root, '.fdunav-codex')
+  mkdirSync(config)
+  writeFileSync(join(config, 'workspace.json'), JSON.stringify({ directory: f.root }))
+  const helper = f.run()
+  await helper.ready()
+  const pair = await launchConnector(f.client, 'helper.cmd')
+  assert.ok(pair.workspace.name)
+  const reset = async () => {
+    f.write(folderKey, { action: 'reset', session: pair.session, time: Date.now(), nonce: randomUUID() })
+    const res = await fetch(pair.address + '/models')
+    assert.equal(res.status, 200)
+    await res.json()
+  }
+  await reset()
+  await until(() => f.storage()[bridgeKey]?.workspace.name === '')
+  const current = provider.parsePair(f.storage()[bridgeKey])
+  assert.equal(current.managedByHelper, true)
+  assert.equal(current.session, pair.session)
+  f.config(normal, 'late-folder')
+  await reset()
+  await until(() => f.calls().filter(c => c === 'read folder-request-v1').length >= 3)
+  assert.equal(await stopConnector(f.client, current), true)
+  await sleep(2700)
+  assert.equal(f.storage()[bridgeKey], null)
+  assert.equal(f.calls().at(-1), 'stopped')
+  assert.equal(f.storage()[folderKey].action, 'reset')
+  await free(f.port)
+  await helper.stop()
+})
+
+test('login failure, occupied port, overlapping clicks and cancellation stay local and retryable', async t => {
+  const f = await fixture(t)
+  const helper = f.run()
+  await helper.ready()
+  f.config(normal, 'login')
+  await assert.rejects(launchConnector(f.client, 'helper.cmd'), /登录/)
+  assert.equal(f.storage()[launchReply].error, 'login')
+  const listener = createServer()
+  listener.listen(f.port, '127.0.0.1')
+  await once(listener, 'listening')
+  try {
+    f.config()
+    await assert.rejects(launchConnector(f.client, 'helper.cmd'), /端口/)
+    assert.equal(f.storage()[launchReply].error, 'port')
+  } finally { listener.close() }
+  assert.equal(f.storage()[bridgeKey], undefined)
+  f.config(normal, 'slow')
+  f.write(launchRequest, start())
+  await until(() => f.calls().filter(call => call === 'model/list').length === 2)
+  const latest = await launchConnector(f.client, 'helper.cmd')
+  assert.equal(latest.session, f.storage()[bridgeKey].session)
+  assert.equal(f.calls().filter(call => call === 'model/list').length, 2)
+  await helper.stop()
+  f.config(normal, 'hang')
+  const restarted = f.run()
+  await restarted.ready()
+  f.write(launchRequest, start())
+  await until(() => f.calls().filter(call => call === 'model/list').length === 3)
+  await restarted.stop()
+  await free(f.port)
+})
+
+test('a crashed CLI leaves no listener and an abruptly terminated helper can be restarted without replay', async t => {
+  const f = await fixture(t)
+  const helper = f.run()
+  await helper.ready()
+  f.config(normal, 'crash')
+  await assert.rejects(launchConnector(f.client, 'helper.cmd'), /Codex CLI/)
+  assert.equal(f.storage()[launchReply].error, 'codex')
+  await free(f.port)
+  f.config()
+  const pair = await launchConnector(f.client, 'helper.cmd')
+  const exited = once(helper.child, 'close')
+  helper.child.kill('SIGKILL')
+  await exited
+  await free(f.port)
+  const before = f.calls()
+  const restarted = f.run()
+  await restarted.ready()
+  await sleep(600)
+  assert.deepEqual(f.calls(), before)
+  assert.notEqual((await launchConnector(f.client, 'helper.cmd')).session, pair.session)
+  await restarted.stop()
+})
+
+test('stop targets one profile, closes its listener, and cannot stop a later helper', async t => {
+  const f = await fixture(t)
+  const stop = async (wrapper = false) => {
+    const child = wrapper
+      ? spawn(process.env.ComSpec, ['/d', '/c', 'stop-helper.cmd'], { cwd: dirname(helper), env: f.env, windowsHide: true })
+      : spawn(process.execPath, [helper, '--stop'], { cwd: f.root, env: f.env, windowsHide: true })
+    let output = ''
+    child.stdout.on('data', chunk => { output += chunk })
+    child.stderr.on('data', chunk => { output += chunk })
+    assert.equal((await once(child, 'close'))[0], 0, output)
+    return output
+  }
+  f.env.FDUNAV_USER_DATA_DIR = join(f.root, 'other')
+  const other = f.run()
+  await other.ready()
+  f.env.FDUNAV_USER_DATA_DIR = f.root
+  const first = f.run()
+  await first.ready()
+  const pair = await launchConnector(f.client, 'helper.cmd')
+  const closed = once(first.child, 'close')
+  assert.match(await stop(process.platform === 'win32'), /已停止/)
+  assert.equal((await closed)[0], 0)
+  await free(f.port)
+  assert.match(await stop(), /未运行/)
+  const restarted = f.run()
+  await restarted.ready()
+  assert.notEqual((await launchConnector(f.client, 'helper.cmd')).session, pair.session)
+  const ended = once(restarted.child, 'close')
+  assert.match(await stop(), /已停止/)
+  assert.equal((await ended)[0], 0)
+  assert.equal(other.child.exitCode, null)
+  await other.stop()
+})
+
+test('manual upgrade re-reads the installed manifest and asks before re-enabling a changed settings view', async () => {
+  for (const approve of [false, true]) {
+    const calls = []
+    let plugin = { enabled: true, manifest: { id, version: '1.2.0' } }
+    const client = { async plugins(method) {
+      calls.push(method)
+      if (method === 'get') return { safeMode: false, installed: [plugin] }
+      if (method === 'install-directory') plugin = { enabled: false, manifest }
+      if (method === 'set-enabled') plugin.enabled = true
+    } }
+    const task = installPage(client, async prompt => { assert.match(prompt, /设置 → LLM/); return approve })
+    if (approve) await task
+    else await assert.rejects(task, /保留禁用/)
+    assert.equal(plugin.enabled, approve)
+    assert.deepEqual(calls, ['get','install-directory','get', ...(approve ? ['set-enabled'] : [])])
+  }
+})
+
+test('Windows portable CLI in a custom folder follows host exits and restarts', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t)
+  const dir = join(f.root, '离线版 (测试)')
+  const exe = join(dir, 'FduNav.exe')
+  const entry = join(dir, 'resources', 'app.asar', 'bin', 'fdunav.cjs')
+  mkdirSync(dirname(entry), { recursive: true })
+  mkdirSync(join(dir, 'bin'))
+  copyFileSync(process.execPath, exe)
+  copyFileSync(f.host, entry)
+  writeFileSync(join(dir, 'bin', 'fdunav.cmd'), 'exit /b 1')
+  delete f.env.FDUNAV_CLI_BIN
+  f.env.FDUNAV_INSTALL_DIR = dir
+  function startHost() {
+    const app = spawn(exe, ['-e', 'process.stdin.resume()'], { cwd: dir, env: f.env, windowsHide: true })
+    const closed = once(app, 'close')
+    return async () => {
+      app.stdin.end()
+      await closed
+    }
+  }
+  const helper = f.run()
+  let exitHost = startHost()
+  try {
+    await helper.ready()
+    const pair = await launchConnector(f.client, 'helper.cmd')
+    await exitHost()
+    const before = f.calls()
+    f.write(launchRequest, start())
+    await until(() => helper.output().includes('无法连接 FduNav'))
+    assert.deepEqual(f.calls(), before)
+    exitHost = startHost()
+    assert.deepEqual(await launchConnector(f.client, 'helper.cmd'), pair)
+    await helper.stop()
+  } catch (error) {
+    t.diagnostic(f.calls().join(' '))
+    t.diagnostic(helper.output())
+    throw error
+  } finally { await exitHost() }
+})

@@ -5,19 +5,30 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL, fileURLToPath } from 'node:url'
+import { provider, manifest } from '../profile.mjs'
+import { readHealth } from '../connector.mjs'
+import assets from '../files.json' with {type:'json'}
+import { createModelClient } from '../integrations/llm.mjs'
 import { test } from 'node:test'
-import { once } from 'node:events'
+import { once, EventEmitter } from 'node:events'
 import assert from 'node:assert/strict'
-import { connect, id, draft, apply } from '../fdunav.mjs'
+import { installPage, publishPair } from '../bridge/desktop.mjs'
+import { connect, id, draft, apply, bridgeKey, activate } from '../fdunav.mjs'
 import { createBridge } from '../bridge/http.mjs'
 import { mockCodex, pairing } from './mock.mjs'
 
+const terra = provider.preferredModel
 if (!process.env.FDUNAV_ROOT) throw Error('请将 FDUNAV_ROOT 设为 FduNav-Desktop 的源码目录。')
 const root = pathToFileURL(resolve(process.env.FDUNAV_ROOT, 'src') + '/').href
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === 'electron') return { shortCircuit: true, url: 'data:text/javascript,export const safeStorage={},net={}' }
-    if (specifier === './research-tools') return { shortCircuit: true, url: 'data:text/javascript,export const researchTools=[]' }
+    if (specifier === 'electron') return { shortCircuit: true, url: 'data:text/javascript,export const safeStorage={},net={},app={once(){}},shell={}' }
+    const offline = {
+      './campus-research': 'export class CampusBudget{};export class CampusResearchService{}',
+      './research-reader': 'export function readWebPage(){throw Error("offline")}',
+      './web-search': 'export function searchWeb(){throw Error("offline")}'
+    }
+    if (Object.hasOwn(offline, specifier)) return { shortCircuit: true, url: 'data:text/javascript,' + offline[specifier] }
     if (specifier === './mail-service') return { shortCircuit: true, url: 'data:text/javascript,export class MailError extends Error{}' }
     if (context.parentURL?.startsWith(root) && specifier.startsWith('.')) {
       const url = new URL(specifier + '.ts', context.parentURL)
@@ -34,6 +45,7 @@ registerHooks({
   }
 })
 const { PluginStore } = await import(root + 'main/plugin-store.ts')
+const { PluginStorage } = await import(root + 'main/plugin-storage.ts')
 const { PluginRuntime } = await import(root + 'renderer/src/plugins/runtime.ts')
 const { PluginConnection } = await import(root + 'plugin-sdk/connection.ts')
 const { registerLlmHandlers } = await import(root + 'main/llm.ts')
@@ -60,22 +72,28 @@ async function install(t) {
   assert.equal(plugin.enabled, true)
   assert.deepEqual(plugin.manifest.permissions, ['llm'])
   assert.ok((await store.readme(id)).markdown.includes('Codex'))
-  for (const asset of ['index.html', 'page.mjs', 'fdunav.mjs', 'style.css', 'start.mjs', 'bridge/codex.mjs']) {
+  for (const asset of [...assets.page, ...assets.launcher]) {
     assert.ok(await store.asset(id, asset))
   }
   return state
 }
 
-test('upstream archive installer, consent, reload, assets and plugin route', async t => {
+test('upstream archive installer, consent, reload, assets and LLM settings replacement', async t => {
   const state = await install(t)
   const runtime = new PluginRuntime(state, {})
-  assert.equal(runtime.pages.get('plugin.' + id + '/connect').entry, 'index.html')
+  assert.equal(runtime.pages.size, 0)
+  assert.equal(runtime.views.size, 1)
+  assert.equal(runtime.views.get('settings.llm').entry, 'index.html')
 })
 
 test('real plugin RPC, settings, model list, connection test, summary, daily, SSE and tool round-trip', async t => {
   const state = await install(t)
   const dir = await mkdtemp(join(tmpdir(), 'fdunav-host-test-'))
-  const server = createBridge(mockCodex(dir), pairing, console.error)
+  let desktop = 'running'
+  const session = crypto.randomUUID()
+  const server = createBridge(mockCodex(dir), pairing, console.error, {
+    session, models:['codex-default','mock-model'], desktop:() => desktop
+  })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
@@ -95,7 +113,7 @@ test('real plugin RPC, settings, model list, connection test, summary, daily, SS
   const llm = Object.fromEntries(['get', 'setEnabled', 'test', 'models', 'save'].map(name =>
     [name, (...args) => handlers.get('llm:' + (name === 'setEnabled' ? 'set-enabled' : name))({}, ...args)]))
   const runtime = new PluginRuntime(state, { llm })
-  const page = runtime.pages.get('plugin.' + id + '/connect')
+  const page = runtime.views.get('settings.llm')
   const { port1, port2 } = new MessageChannel()
   let ready = false
   const connection = new PluginConnection(port1, (method, [op, args]) => {
@@ -113,6 +131,12 @@ test('real plugin RPC, settings, model list, connection test, summary, daily, SS
   assert.ok(ready)
   const current = await client.llm('setEnabled', true)
   assert.ok(current.hasApiKey)
+  assert.equal((await readHealth(client,current,url,session)).state,'online')
+  desktop = 'offline'
+  assert.equal((await readHealth(client,current,url,session)).state,'cli-only')
+  assert.equal((await readHealth(client,current,url,crypto.randomUUID())).state,'mismatch')
+  assert.deepEqual(await client.llm('get'),current)
+  assert.deepEqual(database.encryptedApiKey,new Uint8Array([1]))
   const input = draft(current, url, 'codex-default')
   assert.deepEqual(await client.llm('models', input), ['codex-default', 'mock-model'])
   assert.ok((await client.llm('test', input)).elapsedMs >= 0)
@@ -146,4 +170,209 @@ test('real plugin RPC, settings, model list, connection test, summary, daily, SS
   assert.equal(result.content, text)
   assert.equal(usage.completionTokens, 4)
   assert.equal(usage.cacheHitTokens, 3)
+})
+
+test('desktop auto-install and pairing use upstream directories, permissions and plugin storage', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'fdunav-install-'))
+  t.after(() => rm(dir, {recursive:true, force:true}))
+  const store = new PluginStore(dir)
+  await store.load()
+  const storage = new PluginStorage(join(dir,'storage'))
+  const client = {
+    async plugins(action, input) {
+      if (action === 'install-directory') await store.installDirectory(input)
+      else if (action === 'set-enabled') await store.setEnabled(input.id, input.enabled)
+      else assert.equal(action, 'get')
+      return store.snapshot(false)
+    },
+    write: (key,value) => storage.set(id, key, value)
+  }
+  await installPage(client)
+  await store.reload()
+  assert.ok(store.snapshot(false).installed[0].enabled)
+  assert.ok(await store.asset(id, 'mark.svg'))
+  await assert.rejects(store.asset(id, 'start.mjs'), {code:'ENOENT'})
+  await store.setEnabled(id,false)
+  await assert.rejects(installPage(client), /禁用/)
+  await installPage(client, async () => true)
+  assert.ok(store.snapshot(false).installed[0].enabled)
+  const address = 'http://127.0.0.1:46357/' + pairing + '/v1'
+  await publishPair(client,address,['codex-default',terra],{ name:'',missing:false },'temporary')
+  const pair = await storage.get(id,bridgeKey)
+  assert.equal(pair.address,address)
+  assert.equal(pair.models[1],terra)
+})
+
+test('one Terra connection serves all upstream LLM consumers with an in-memory SQLite database', async t => {
+  const { AppDatabase } = await import(root + 'main/database.ts')
+  const { PluginLlmManager } = await import(root + 'main/plugin-llm.ts')
+  const { NoticeSummaryService } = await import(root + 'main/notice-summary.ts')
+  const { registerDailyReport } = await import(root + 'main/daily-report.ts')
+  const { registerChatHandlers } = await import(root + 'main/chat.ts')
+  const { validateCompaction, extractCompactionMemories } = await import(root + 'main/chat-context.ts')
+  const { buildReviewPayload, reviewDraft } = await import(root + 'main/chat-review.ts')
+  const { localToday } = await import(root + 'shared/calendar.ts')
+  const handlers = new Map()
+  const register = (name, handler) => handlers.set(name, handler)
+  const db = new AppDatabase(':memory:')
+  const dir = await mkdtemp(join(tmpdir(), 'fdunav-route-'))
+  const server = createBridge(mockCodex(dir, 'terra'), pairing)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    server.closeAllConnections()
+    server.close()
+    db.close()
+    await rm(dir, {recursive:true, force:true})
+  })
+  const address = 'http://127.0.0.1:' + server.address().port + '/' + pairing + '/v1'
+  const llm = registerLlmHandlers(db,register)
+  const call = async (key,data) => {
+    const result = await handlers.get(key)({}, data)
+    assert.equal(result.ok,true,result.error)
+    return result.data
+  }
+  const client = { llm: (name,data) => call('llm:'+(name==='setEnabled'?'set-enabled':name),data) }
+  const saved = await activate(client, llm.get(), address, terra)
+  assert.equal(saved.model,terra)
+  assert.equal(saved.hasApiKey,false)
+  const user='fixture'
+  const accounts={ getState:()=>({status:'signed-in',username:user,lastLogin:1}), sessionEvents:new EventEmitter() }
+  db.getAccount=accounts.getState
+  const prefs={identity:'student',gender:'other',department:'数学科学学院',educationLevel:'undergraduate',
+    grade:2026,major:'数学',campus:'邯郸校区'}
+  db.setMessagePreferences(prefs)
+  const source={id:'fixture',enabled:true,name:'示例来源'}
+  const notice={title:'模拟通知',sourceName:source.name,sourceId:source.id,url:'https://example.invalid/article',published:localToday()}
+  const detail={content:'欢迎大家参加讲座',requiresLogin:false}
+  const summaryDb = { getAccount:accounts.getState, getMessagePreferences:()=>prefs, getNotice:()=>notice,
+    observeNoticeBody(ref,digest){this.digest=digest}, noticeBodyDigest(){return this.digest},
+    getNoticeRelevanceChoice:()=>null, getNoticeSummary(){return this.cached},
+    saveNoticeSummary(s,url,key,model,summary,relevance){this.cached={model,summary,relevance}} }
+  await t.test('notification queue, structured summary, relevance and cache',async () => {
+    const service=new NoticeSummaryService(summaryDb,llm,async()=>detail)
+    const first=await service.summarize(notice)
+    assert.equal(first.content,'讲座通知')
+    assert.equal(first.relevance,'related')
+    assert.equal(first.model,terra)
+    assert.equal((await service.summarize(notice)).cached,true)
+  })
+  await t.test('daily report extracts evidence, generates overview and advice, then stores the report',async () => {
+    db.getSources=()=>[source]
+    db.dailyWrite(user,'settings','current',{sources:['notices']})
+    const data={'notices:list':{sources:[source],items:[notice]},'notices:detail':detail}
+    registerDailyReport(db,accounts,llm,{},async name=>({ok:true,data:data[name]}),register,()=>{},()=>{})
+    await call('daily:generate')
+    const report=db.dailyRead(user,'snapshot',localToday())
+    assert.equal(report.aiError,'')
+    assert.equal(report.overview,'今天有讲座')
+    assert.equal(report.advice[0].text,'提前到场')
+    assert.equal(report.items[0].title,'讲座')
+  })
+  await t.test('original chat handlers, failed turn and successful retry',async () => {
+    const research={campus:{state:async()=>({loggedIn:false}),hint:()=>({})},
+      settings:{hasSearchKey:()=>false,get:()=>({hasSearchApiKey:false,requestBudgetSeconds:60,maxCampusPages:1})}}
+    registerChatHandlers(db,accounts,llm,{},{},{},{},research,register)
+    async function perform(name,value) {
+      await call(name,value)
+      const scope=db.getSelectedChatSession(user).storageKey
+      for(let n=0;n<300;n++){
+        await new Promise(ok=>setTimeout(ok,15))
+        if (!db.getRunningTurn(scope)) return JSON.parse(db.getChatConversation(scope)).at(-1)
+      }
+      throw Error('chat timed out')
+    }
+    const failed=await perform('chat:send',{text:'fail',sourceMode:'auto'})
+    assert.ok(failed.error)
+    const answer=await perform('chat:retry',{turnId:failed.id,text:'重新回答'})
+    assert.equal(answer.error,undefined,answer.error)
+    assert.equal(answer.reply,'OK')
+    assert.equal((await perform('chat:send',{text:'下一个问题',sourceMode:'web'})).reply,'OK')
+    assert.ok(configuredChatTools(llm.get().toolDescriptions).some(tool=>tool.function.name==='search_web'))
+  })
+  const generate=async (system,data) => {
+    const result=await streamLlmWithTools(await llm.getConnection(),[
+      {role:'system',content:system},{role:'user',content:JSON.stringify(data)}
+    ],[],llm.getRequestSignal(),{thinking:'disabled',delays:[]})
+    return result.content
+  }
+  await t.test('chat compaction and memory evidence validation',async () => {
+    const answer=await generate('压缩已有内容',{previousSummary:null,turns:['喜欢简洁的回复']})
+    const summary=validateCompaction(answer)
+    assert.deepEqual(JSON.parse(summary).facts,['模拟事实'])
+    const scan=extractCompactionMemories(summary,['喜欢简洁的回复'])
+    assert.equal(scan.candidates[0].memory.text,'偏好简洁')
+  })
+  await t.test('research answer audit and revision via the original review service',async () => {
+    const input={question:'说明',draft:'待修订',previousAnswer:null,userTurns:['说明'],context:[],limit:null,
+      sources:[],known:new Set(),availableTools:[],budget:{},requiredActions:[],retrievalForbidden:true,runtimeNotices:[]}
+    const reviewed=await reviewDraft(input,buildReviewPayload(input),generate)
+    assert.equal(reviewed.reviewed,true)
+    assert.equal(reviewed.answer,'修订后的内容')
+  })
+  await t.test('authorized plugin completion, system-only inputs, streaming and permission denial',async () => {
+    const manager = new PluginLlmManager(llm, pid=>({permissions:pid==='permitted'?['llmGenerate']:[]}))
+    let stream=''
+    const sender={isDestroyed:()=>false,send:(channel,event)=> {assert.equal(channel,'plugins:llm-delta');stream+=event.text}}
+    const input={requestId:'fixture',messages:[{role:'system',content:'请只回答 OK'}]}
+    await assert.rejects(manager.invoke('denied','complete',input,sender),/权限/)
+    assert.equal(await manager.invoke('permitted','complete',input,sender),'OK')
+    input.messages.push({role:'user',content:'hello'})
+    assert.equal(await manager.invoke('permitted','stream',input,sender),'OK')
+    assert.equal(stream,'OK')
+    manager.dispose()
+  })
+  await t.test('two independent plugins share the global model via the official SDK and llmGenerate', async child => {
+    const { connectPlugin } = await import(root+'plugin-sdk/index.ts')
+    const { PluginLlmConnection } = await import(root+'renderer/src/plugins/llm-connection.ts')
+    const manager = new PluginLlmManager(llm, () => ({permissions:['llmGenerate']}))
+    const subscribers=new Set()
+    const sender={isDestroyed:()=>false,send:(topic,event)=>{
+      assert.equal(topic,'plugins:llm-delta')
+      for (const notify of subscribers) notify(event)
+    }}
+    const caller = async pid => {
+      const bridge=new PluginLlmConnection({
+        invoke:async (id,action,value)=>({ok:true,data:await manager.invoke(id,action,value,sender)}),
+        onDelta(fn) { subscribers.add(fn); return ()=>subscribers.delete(fn) }
+      },pid)
+      const {port1,port2}=new MessageChannel()
+      const channel=new PluginConnection(port1,(method,[action,data])=>{
+        assert.equal(method,'llm')
+        return bridge.invoke(action,data)
+      },()=>{},()=>bridge.close())
+      bridge.subscribe(delta=>channel.signal('llm-delta',delta))
+      child.after(()=>channel.close())
+      // Only the iframe handshake and Electron IPC endpoints are synthetic.
+      const parent={}
+      const original=globalThis.window
+      globalThis.window={parent,location:{protocol:'fdunav-plugin:',hostname:pid},
+        addEventListener(name,handle) {
+          assert.equal(name,'message')
+          handle({source:parent,ports:[port2],data:{type:'fdunav:connect',apiVersion:manifest.apiVersion,
+            pluginId:pid,surface:'plugin.main',state:{}}})
+        }, removeEventListener(){} }
+      try {
+        const sdk=await connectPlugin()
+        assert.equal(sdk.pluginId,pid)
+        sdk.ready()
+        return createModelClient(sdk)
+      } finally {
+        if (original===undefined) delete globalThis.window
+        else globalThis.window=original
+      }
+    }
+    const first=await caller('demo.study'),second=await caller('demo.daily')
+    const messages=[{role:'user',content:'hello'}]
+    const parts=[]
+    const values=await Promise.all([
+      first.generate(messages,{requestId:'same'}),
+      second.generate(messages,{requestId:'same',onDelta:part=>parts.push(part)})
+    ])
+    assert.deepEqual(values,['OK','OK'])
+    assert.equal(parts.join(''),'OK')
+    llm.setEnabled(false)
+    await assert.rejects(first.generate(messages),/关闭/)
+    manager.dispose()
+  })
 })

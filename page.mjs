@@ -1,112 +1,577 @@
-import { connect, draft, apply, localAddress } from './fdunav.mjs'
+import { connect, draft, mergeEdits, activate, apply, codexConfigured, effectiveMode, canRestoreApi, changeService } from './fdunav.mjs'
+import { provider, manifest, bridgeKey, folderKey, localAddress } from './profile.mjs'
+import { disclosure, icon, makeEditor } from './form.mjs'
+import { launchConnector, stopConnector, readHealth, readControl, writeControl } from './connector.mjs'
 
-const $ = id => document.getElementById(id)
-const address = () => $('address').value.trim()
-const selected = () => $('model').value
-let client, settings, tested, busy = false
-
-function message(text, tone = '') {
-  $('message').textContent = text
-  $('message').dataset.tone = tone
+const el = id => document.getElementById(id)
+const addressField = el('llm-base-url')
+const modelField = el('llm-model')
+const toggle = el('llm-enable')
+const clear = el('clear')
+const limit = el('llm-response-limit')
+const workspace = disclosure('workspace','工作区')
+const hint = document.createElement('p')
+function folderButton(id, text) {
+  const button = document.createElement('button')
+  button.id = id
+  button.type = 'button'
+  button.className = 'secondary-button'
+  button.textContent = text
+  return button
 }
+const pick = folderButton('pick','选择文件夹')
+const reset = folderButton('reset','恢复自动')
+const buttons = document.createElement('div')
+buttons.className = 'llm-actions'
+buttons.append(pick,reset)
+workspace.body.append(hint,buttons)
+el('workspace-section').append(workspace.section)
+el('mark').src = provider.mark
+el('mark').alt = 'ChatGPT'
+const favicon = document.createElement('link')
+favicon.rel = 'icon'
+favicon.href = provider.mark
+document.head.append(favicon)
+document.title = manifest.name
+el('refresh').append(icon('refresh'))
+el('llm-api-key').placeholder = provider.authLabel + '，无需填写'
+let discard = '', launchNote = '', launchError = false
+let client, settings, pair, busy = '', edited = false, manual = false, conflict = false
+let health, expiry, checking = false, repeat = false, revision = 0, nextCheck = 0, retries = 0
+let closing = false
+const modes = ['api','codex','off']
+let preview = '', observed, paused = false, verified = '', preferPair = false
+let notice = '', noticeError = false
+let readEdits = () => ({})
+const actual = () => conflict ? observed : settings
+const effective = () => effectiveMode(actual(),pair,verified)
+const panel = () => preview || effective()
+const address = () => {
+  if (manual) return addressField.value.trim()
+  if (!preferPair && !settings?.hasApiKey && localAddress(settings?.baseUrl)) return settings.baseUrl
+  return pair?.address ?? ''
+}
+const managed = () => !manual && pair && address() === pair.address
+const bound = () => !conflict && effective() === 'codex' && settings.baseUrl === address()
+const sameModel = () => settings?.model === modelField.value ||
+  (settings?.model === provider.automaticModel && modelField.value === provider.preferredModel)
+const launcher = /Win/.test(navigator.platform) ? 'start.cmd' : 'start.command'
+const helper = /Win/.test(navigator.platform) ? 'helper.cmd' : 'helper.command'
+const delay = ms => new Promise(resolve => setTimeout(resolve,ms))
 
-function update() {
-  const active = settings?.enabled && localAddress(settings.baseUrl) && !settings.hasApiKey
-  const ready = settings?.enabled && !busy
-  const matched = tested && tested.address === address() && tested.model === selected()
-  const saved = active && settings.baseUrl === address() && settings.model === selected()
-  $('refresh').disabled = $('settings').disabled = busy || !client
-  $('enableBox').hidden = !settings || settings.enabled
-  $('enable').disabled = busy || !settings || settings.enabled
-  $('address').disabled = busy || !settings
-  $('models').disabled = !ready || !address()
-  $('model').disabled = $('test').disabled = !ready || !selected()
-  $('keyWarning').hidden = !settings?.hasApiKey
-  $('clear').disabled = busy
-  $('apply').disabled = !ready || !matched || saved || (settings.hasApiKey && !$('clear').checked)
-  $('chat').hidden = !active
-  $('chat').disabled = busy
-  if (settings) {
-    $('state').textContent = !settings.enabled ? 'LLM 已关闭'
-      : active ? '已配置 Codex · ' + settings.model : settings.baseUrl ? '正在使用其他模型配置' : 'LLM 已启用，尚未配置'
-    document.querySelector('.current').classList.toggle('active', !!active)
+function connectionStatus() {
+  if (!settings) return ['读取中…']
+  if (busy === 'start') return ['启动中…']
+  if (busy === 'stop-codex') return ['正在关闭…']
+  if (launchError) return ['启动未完成']
+  if (conflict) return ['设置已变化','其他页面已更改 LLM 连接。请先保留未保存的内容，再刷新。']
+  if (paused && !manual) return ['已关闭','已停止检测 Codex。点击「启动连接」或粘贴本机地址可重新使用。']
+  if (!localAddress(address())) return ['等待启动','首次使用请解压插件包，双击 ' + helper + ' 并保持助手运行。也可双击 ' + launcher + ' 直接启动。']
+  if (!settings.enabled) return [
+    settings.baseUrl === address() ? '已关闭' : managed() ? '已配对' : '待验证',
+    '全局 LLM 已关闭。点击「启用」会测试模型并切换连接。'
+  ]
+  if (health?.until && Date.now() >= health.until) return ['待验证']
+  switch (health?.state) {
+    case 'mismatch': return ['配对已失效','本机服务已更换会话，请重新启动连接。']
+    case 'offline': return ['连接已断开','请确认本机连接程序正在运行，或点击「启动连接」。']
+    case 'desktop-offline': return ['桌面端已退出','当前没有可用的 CLI。请重新打开 Codex，页面会自动复查。']
+    case 'unknown': return ['无法确认连接','请检查 Codex 登录状态，稍后刷新。']
+    case 'cli-offline': return ['CLI 不可用','请检查 Codex CLI 和 ChatGPT 登录，稍后刷新。']
   }
+  if (!health?.models) return ['待验证']
+  const active = bound() && settings.model
+  if (active && active !== provider.automaticModel && !health.models.includes(active)) {
+    return ['模型不可用','当前账号未列出已配置的模型。请选择可用模型，再测试并保存。']
+  }
+  if (active && (health.failed?.includes(active) ||
+      active === provider.automaticModel && health.failed?.includes(provider.preferredModel))) {
+    return ['模型请求失败','请检查登录、权限和额度，再点击「测试连接」。']
+  }
+  if (health.state === 'legacy') return ['旧版连接','已读取模型，旧版连接程序无法确认 Codex 桌面端状态。', !!active]
+  if (health.state === 'cli-only') return ['桌面端已退出','仅 CLI 可用。重新打开 Codex 桌面端后会自动检测。', !!active]
+  if (health.state === 'desktop-unknown') return ['桌面端状态未知','独立 CLI 可用。', !!active]
+  if (!active) return ['已配对',settings.baseUrl || settings.hasApiKey ?
+    '全局 LLM 仍使用原配置。切换会中断正在进行的模型请求。' : '点击「启用」可测试并接入全局 LLM。']
+  return ['已连接','',true]
 }
 
-async function run(label, work) {
-  if (busy) return
-  busy = true
-  update()
-  if (label) message(label)
+function message(text = '', error = false, transient = false) {
+  const out = el('message')
+  out.dataset.transient = String(transient)
+  out.hidden = !text
+  out.textContent = text
+  out.className = error ? 'account-error' : 'llm-status'
+  out.setAttribute('role',error ? 'alert' : 'status')
+}
+function markEdited() {
+  discard = ''
+  notice = ''
+  edited = true
+  message()
+  render()
+}
+function populate() {
+  edited = false
+  clear.checked = false
+  const open = new Set([...el('prompts').querySelectorAll('[aria-expanded=true]')].map(item=>item.id))
+  readEdits = makeEditor(el('prompts'), limit, settings, markEdited, open)
+}
+function setModels(ids, keep = '', preserve = false) {
+  const choices = provider.choices(ids)
+  const selected = preserve || choices.includes(keep) ? keep : provider.initial(choices,settings,address())
+  const options = choices.map(id=>new Option(provider.label(id),id))
+  if (selected && !choices.includes(selected)) {
+    const option = new Option(provider.label(selected) + '（不可用）',selected)
+    option.disabled = true
+    options.unshift(option)
+  }
+  modelField.replaceChildren(new Option('请选择模型',''), ...options)
+  modelField.value = selected
+  if (!selected) message('当前账号未列出 ' + provider.label(provider.preferredModel) + '，请手动选择可用模型。', true)
+}
+
+function renderModes(warning) {
+  const current = actual()
+  const active = effective()
+  const selected = panel()
+  for (const mode of modes) {
+    const button = el('mode-' + mode)
+    button.disabled = !settings || !!busy
+    button.setAttribute('aria-pressed',String(!!settings && mode === selected))
+    el('panel-' + mode).hidden = !settings || mode !== selected
+  }
+  const summary = el('effective')
+  if (current) {
+    const description = active === 'codex' ? '当前使用 Codex' : !current.baseUrl ? '全局 LLM 已启用，尚未配置接口' :
+      current.hasApiKey ? '当前使用自己的 API Key' : '当前使用自定义接口'
+    summary.dataset.mode = active
+    summary.textContent = active === 'off' ? '当前已关闭全局 LLM' :
+      description + (current.model ? ' · ' + provider.label(current.model) : '')
+  }
+  const alerts = el('mode-notice')
+  alerts.textContent = (selected !== 'codex' && warning) || notice || ''
+  alerts.hidden = !alerts.textContent
+  alerts.setAttribute('role',noticeError ? 'alert' : 'status')
+  if (!current) return
+  const saved = !codexConfigured(current,pair,verified) && current.baseUrl && current.model
+  el('api-model').textContent = saved || '尚未配置'
+  el('api-key-state').textContent = current.hasApiKey ? '已保存' : '未保存'
+  el('configure-api').disabled = !!busy || !client
+  el('configure-api').textContent = discard === 'original' && !client.showOriginal ? '前往插件管理' : '打开原版设置'
+  el('restore-api').hidden = !canRestoreApi(current,pair,verified)
+  el('restore-api').disabled = !!busy
+  el('off-heading').textContent = current.enabled ? '关闭全局 LLM' : '全局 LLM 已关闭'
+  el('off-note').textContent = current.enabled ?
+    '关闭后会中断当前模型请求，聊天、摘要和日报将停止调用模型。已存配置和密钥会保留。' :
+    '聊天、摘要和日报不会调用模型。选择上方的 API Key 或 Codex 可配置并启用服务。'
+  el('disable-llm').hidden = !current.enabled
+  el('disable-llm').disabled = !!busy
+}
+
+function render() {
+  const available = !!settings && !busy && !conflict && (!paused || manual)
+  const paired = localAddress(address())
+  const [status,note,usable] = connectionStatus()
+  const ready = status === '已连接'
+  const chosen = !!modelField.value && !modelField.selectedOptions[0]?.disabled
+  const valid = paired && chosen && (!settings?.hasApiKey || clear.checked)
+  const dir = managed() && pair.workspace
+  el('state').textContent = provider.name + ' · ' + status
+  el('state').dataset.online = String(ready)
+  const info = el('connection-note')
+  const fallback = discard === 'original' && !client?.showOriginal
+  const settingsLabel = fallback ? '打开插件管理' : '原版 LLM 设置'
+  el('settings').textContent = settingsLabel
+  const leave = discard === 'original' ? settingsLabel : discard === 'refresh' ? '刷新连接' : el(discard)?.textContent
+  let warning = discard && edited ? '当前有未保存的修改。再次点击「' + leave + '」将放弃修改。' : ''
+  if (fallback) warning += '当前版本不支持直接切换。请在插件管理中暂时停用「Codex 连接」，再打开设置 → LLM。'
+  renderModes(warning)
+  info.textContent = warning || launchNote || note || ''
+  info.hidden = !info.textContent
+  info.setAttribute('role',launchError && !discard ? 'alert' : 'status')
+  const running = health?.state !== 'legacy' && health?.models && Date.now() < health.until
+  el('start').disabled = !!busy || !client || !settings || !!running
+  el('start').textContent = busy === 'start' ? '启动中…' : running ? '已启动' : '启动连接'
+  el('stop-codex').hidden = paused || !(pair || effective() === 'codex' || health?.models)
+  el('stop-codex').disabled = !!busy || conflict
+  el('form').setAttribute('aria-busy',String(!!busy))
+  el('refresh').disabled = el('settings').disabled = !!busy || !client
+  el('chat').disabled = !available || !usable || !sameModel() || edited
+  addressField.disabled = !settings || !!busy
+  // Match the host's disabled fieldset unless pairing still requires a choice or consent.
+  el('fields').disabled = !settings || !!busy || (paused && !manual) || (!settings.enabled && !!managed() && !settings.hasApiKey &&
+    !!provider.initial(pair.models,settings,address()) && !manual && !edited && chosen)
+  toggle.setAttribute('aria-checked', String(!!bound()))
+  toggle.disabled = !available || (!bound() && !valid)
+  toggle.title = bound() ? '关闭全局 LLM' : '测试并启用 ' + provider.name
+  el('keyWarning').hidden = !settings?.hasApiKey || !paired
+  el('models').disabled = !available || !paired || !settings.enabled
+  el('models').textContent = busy === 'models' ? '获取中…' : '获取模型'
+  el('test').disabled = !available || !paired || !chosen || !settings.enabled
+  el('test').textContent = busy === 'test' ? '测试中…' : '测试连接'
+  el('save').disabled = !available || !valid
+  el('save').textContent = busy === 'save' ? '保存中…' : bound() ? '保存' : '测试并启用 Codex'
+  el('workspace-section').hidden = !dir
+  workspace.title.textContent = '工作区 · ' + (dir?.name || '自动')
+  pick.disabled = !available || !dir || !settings.enabled
+  reset.disabled = pick.disabled || !(dir?.name || dir?.missing)
+  hint.textContent = !settings?.enabled ? '启用后可选择本机文件夹。' :
+    (dir?.missing ? '原目录已失效，已回到临时目录。' : '') +
+    '默认使用临时目录。更改会影响后续只读会话，不会自动导入文件。'
+  el('privacy').textContent = !paired ? '启动后自动配对，无需填写密钥或指定工作区。' :
+    ready ? '聊天、通知摘要、日报和已授权插件共用此连接。模型请求会发送至 ' + provider.recipient + '。' :
+      '启用或保存会测试并切换全局 LLM，使用少量额度。聊天、邮件和通知等内容可能发送至 ' + provider.recipient + '。'
+}
+
+async function run(action, work) {
+  if (busy || closing) return
+  revision++
+  discard = launchNote = ''
+  notice = ''
+  noticeError = false
+  launchError = false
+  if (action === 'refresh' || action === 'start') resetHealth()
+  busy = action
+  message()
+  render()
   try { await work() }
   catch (error) {
-    const hint = error.message.includes('403') ? '请检查 Codex 账号权限，必要时重新运行 codex login。'
-      : /HTTP 5|无法连接|超时/.test(error.message) ? '请检查连接程序窗口及本机地址。' : ''
-    message(error.message + hint, 'error')
+    if (['restore-api','disable-llm','stop-codex'].includes(action) || !settings) {
+      notice = error.message || '操作失败，请刷新后重试。'
+      noticeError = true
+      return
+    }
+    if (action === 'start') {
+      launchNote = error.message
+      launchError = true
+      return
+    }
+    if (['test','models','save'].includes(action)) resetHealth()
+    if (provider.recognize(error.models)) setModels(error.models)
+    const text = error.message || '操作失败，请重试。'
+    const advice = /HTTP 5|无法连接|超时/.test(text) ? '请检查同包连接程序是否正在运行。' :
+      /403|401/.test(text) ? '请检查' + provider.authLabel + '和模型权限。' : ''
+    message(text + advice,true)
+  } finally {
+    busy = ''
+    render()
+    if (action !== 'navigate' && !launchError) void observe(true)
   }
-  finally { busy = false; update() }
 }
 
-function reset() {
-  tested = null
-  $('model').replaceChildren(new Option('等待读取模型', ''))
-  $('clear').checked = false
+async function probe(action, inputs = {}) {
+  const data = draft(mergeEdits(settings,settings,inputs),address(),modelField.value || provider.preferredModel)
+  const result = await client.llm(action,data)
+  if (action === 'models' && !provider.recognize(result)) throw Error('未识别到配套的连接程序。')
+  return result
 }
 
-function readCurrent() {
-  return run('正在读取设置…', async () => {
-    settings = await client.llm('get')
-    reset()
-    $('address').value = localAddress(settings.baseUrl) ? settings.baseUrl : ''
-    message(!settings.enabled ? '请先启用 LLM。' : address() ? '已填入保存的本机地址。可以重新读取模型并测试。' : '粘贴地址后，点击「读取模型」。')
+function sameConnection(next) {
+  return settings && ['enabled','baseUrl','model','hasApiKey'].every(key => settings[key] === next[key])
+}
+
+function adopt(next, nextPair, overwrite = false) {
+  const keep = !overwrite && (edited || manual || clear.checked)
+  const sameAddress = address() === nextPair?.address
+  observed = next
+  conflict = keep && !sameConnection(next)
+  if (!keep) {
+    settings = next
+    manual = false
+    addressField.value = ''
+    populate()
+  } else if (!sameAddress || pair?.session !== nextPair?.session || busy === 'start') clear.checked = false
+  pair = nextPair
+  addressField.placeholder = address() ? '本机配对地址已隐藏' : '启动连接或粘贴本机地址'
+  if (keep && manual) return
+  const savedHere = settings.baseUrl === address() && settings.model
+  setModels(pair?.models ?? [provider.preferredModel,savedHere].filter(Boolean),keep ? modelField.value : '',!!keep)
+}
+
+function refresh() {
+  return run('refresh', async () => {
+    const next = await client.llm('get')
+    const control = await readControl(client,next.baseUrl)
+    paused = control.paused
+    verified = control.verified
+    adopt(next,provider.parsePair(await client.read(bridgeKey)),true)
   })
 }
 
-$('enable').onclick = () => run('正在启用…', async () => {
-  settings = await client.llm('setEnabled', true)
-  message('LLM 已启用，请读取模型。')
-})
-$('address').oninput = () => {
-  reset()
-  message('请粘贴完整的本机地址，然后读取模型。')
-  update()
+async function persistControl() {
+  try { await writeControl(client,paused,verified) }
+  catch {
+    notice = '无法保存本机连接偏好。重新进入此页后请核对状态。'
+    noticeError = true
+  }
 }
-$('models').onclick = () => run('正在读取 Codex 模型…', async () => {
-  reset()
-  const ids = await client.llm('models', draft(settings, address(), 'codex-default'))
-  if (!ids.includes('codex-default')) throw new Error('未识别到配套的 Codex 连接程序。请检查地址。')
-  const options = ['codex-default', ...ids.filter(id => id !== 'codex-default')]
-  $('model').replaceChildren(...options.map(id => new Option(id === 'codex-default' ? 'Codex 默认模型' : id, id)))
-  if (settings.baseUrl === address() && ids.includes(settings.model)) $('model').value = settings.model
-  message('已读取模型，请选择模型并测试连接。')
-})
-$('model').onchange = () => {
-  tested = null
-  message('模型已更改，请重新测试。')
-  update()
-}
-$('test').onclick = () => run('正在等待 Codex 回复…', async () => {
-  tested = null
-  const options = draft(settings, address(), selected())
-  options.connectionTestPrompt = 'Reply with only OK.'
-  const { elapsedMs } = await client.llm('test', options)
-  tested = { address: address(), model: selected() }
-  const current = settings.baseUrl === address() && settings.model === selected() && !settings.hasApiKey
-  message('连接成功，耗时 ' + (elapsedMs / 1000).toFixed(1) + ' 秒。' +
-    (current ? '当前配置已生效。' : '确认后即可应用。'), 'ok')
-})
-$('clear').onchange = update
-$('apply').onclick = () => run('正在保存…', async () => {
-  settings = await apply(client, settings, address(), selected(), $('clear').checked)
-  $('clear').checked = false
-  message('已应用到 FduNav。请保持本机连接程序运行。', 'ok')
-})
-$('chat').onclick = () => run('', () => client.navigate('page.chat'))
-$('settings').onclick = () => run('', () => client.navigate('settings.llm'))
-$('refresh').onclick = readCurrent
 
-if (window.parent === window) {
-  message('请在 FduNav 插件管理中安装并启用本插件。', 'error')
-} else {
-  connect().then(host => { client = host; return readCurrent() })
+for (const mode of modes) {
+  el('mode-' + mode).onclick = () => {
+    if (busy || mode === panel()) return
+    revision++
+    preview = mode
+    discard = launchNote = notice = ''
+    launchError = noticeError = clear.checked = false
+    resetHealth()
+    render()
+    if (mode === 'codex') void observe(true)
+  }
 }
+
+function changeMode(action, control = action) {
+  if (!mayLeave(control)) return
+  return run(action,async () => {
+    resetHealth()
+    const original = actual()
+    const known = codexConfigured(original,pair,verified)
+    const target = managed() ? pair : null
+    const next = await changeService(client,original,action,pair,verified)
+    if (known) verified = original.baseUrl
+    preview = control === 'llm-enable' ? 'codex' : ''
+    preferPair = false
+    adopt(next,pair,true)
+    if (action !== 'stop-codex') {
+      if (known && !pair) await persistControl()
+      return
+    }
+    paused = true
+    await persistControl()
+    const message = effective() === 'api' ? '已停止检测 Codex，原 API 配置仍在使用。' : '已停止检测 Codex，全局 LLM 已关闭。'
+    try {
+      await stopConnector(client,target)
+      if (!noticeError) notice = message + '本机助手已停止连接程序。'
+    } catch (error) {
+      notice = (noticeError ? notice : '') + message + error.message
+    }
+  })
+}
+for (const action of ['restore-api','disable-llm','stop-codex']) {
+  el(action).onclick = () => changeMode(action)
+}
+
+el('start').onclick = () => run('start',async () => {
+  launchNote = '正在联系本机助手…'
+  render()
+  const nextPair = await launchConnector(client,helper,() => {
+    launchNote = '正在启动连接程序并检查模型…'
+    render()
+  })
+  const latest = await client.llm('get').catch(() => { throw Error('无法读取 LLM 设置，请刷新。') })
+  if (codexConfigured(latest,pair,verified)) verified = latest.baseUrl
+  preferPair = true
+  if (paused) {
+    paused = false
+    await persistControl()
+  }
+  adopt(latest,nextPair)
+  launchNote = manual ? '已收到新配对。当前手动地址未变，清空地址即可使用自动配对。' : ''
+})
+
+async function save() {
+  if (!el('form').reportValidity()) return
+  return run('save', async () => {
+    const url = address()
+    const model = modelField.value
+    const edits = readEdits()
+    const unchangedConnection = bound() && model === settings.model
+    if (!unchangedConnection) resetHealth()
+    settings = unchangedConnection
+      ? await apply(client,settings,url,model,clear.checked,edits)
+      : await activate(client,settings,url,model,clear.checked,text=>message(text),edits,provider)
+    if (!unchangedConnection) {
+      verified = url
+      paused = preferPair = false
+      await persistControl()
+    }
+    populate()
+    message(unchangedConnection ? '已保存。' : '已保存全局模型 ' + provider.label(settings.model) + '。')
+  })
+}
+toggle.onclick = () => {
+  if (!bound()) return save()
+  return changeMode('disable-llm','llm-enable')
+}
+// FduNav embeds plugin pages without allow-forms. Use the SDK for all writes.
+el('save').onclick = save
+el('form').onkeydown = event => {
+  if (event.key !== 'Enter' || event.isComposing || (event.target !== addressField && event.target !== limit)) return
+  event.preventDefault()
+  if (!event.repeat && bound() && sameModel() && !el('save').matches(':disabled')) void save()
+}
+el('models').onclick = () => run('models',async () => {
+  const list = await probe('models')
+  setModels(list,modelField.value)
+  if (modelField.value) message('已获取模型。')
+})
+el('test').onclick = () => run('test',async () => {
+  const result = await probe('test', readEdits())
+  message('本次测试成功 · ' + result.elapsedMs + ' ms',false,true)
+})
+addressField.oninput = () => {
+  manual = !!addressField.value
+  revision++
+  resetHealth()
+  launchNote = ''
+  launchError = false
+  clear.checked = false
+  markEdited()
+  setModels(managed() ? pair.models : [provider.preferredModel])
+  render()
+}
+modelField.onchange = markEdited
+clear.onchange = () => { discard = ''; render() }
+function mayLeave(action) {
+  if (!edited || discard === action) return true
+  discard = action
+  render()
+  return false
+}
+el('configure-api').onclick = el('settings').onclick = () => {
+  if (!client.showOriginal) {
+    if (discard === 'original') return run('navigate',()=>client.navigate('settings.plugins'))
+    discard = 'original'
+    render()
+    return
+  }
+  if (!mayLeave('original')) return
+  closing = true
+  revision++
+  clearInterval(watcher)
+  clearTimeout(expiry)
+  client.showOriginal()
+}
+el('chat').onclick = () => {
+  if (connectionStatus()[2]) void run('navigate',()=>client.navigate(provider.navigation.chat))
+}
+el('refresh').onclick = () => {
+  if (mayLeave('refresh')) void refresh()
+}
+
+// The native chooser accepts only a fresh nonce and pick/reset. Never transmit a caller-supplied path.
+async function folder(action) {
+  if (!managed() || !pair.workspace) return
+  const nonce = crypto.randomUUID()
+  message(action === 'pick' ? '请在系统窗口选择文件夹…' : '正在恢复自动工作区…')
+  await client.write(folderKey, { nonce, session:pair.session, time:Date.now(), action })
+  try {
+    let failure
+    void probe('models').catch(error=>{ failure = error })
+    const started = Date.now()
+    while (Date.now() - started < 100000) {
+      await delay(350)
+      const reply = await client.read(folderKey)
+      if (reply?.nonce === nonce && !reply.action) {
+        if (reply.error) throw Error(reply.error)
+        pair.workspace = reply.workspace
+        message(reply.cancelled ? '已取消，工作区保持不变。' : '工作区已保存，下次请求生效。')
+        return
+      }
+      if (failure && Date.now() - started > 2000) throw failure
+    }
+    throw Error('选择超时，请确认连接程序正在运行。')
+  } finally {
+    const item = await client.read(folderKey).catch(()=>null)
+    if (item?.nonce === nonce && item.action) await client.write(folderKey,null)
+  }
+}
+pick.onclick = () => run('folder',()=>folder('pick'))
+reset.onclick = () => run('folder',()=>folder('reset'))
+
+function resetHealth() {
+  clearTimeout(expiry)
+  health = null
+  nextCheck = retries = 0
+}
+
+function displayHealth(result, started) {
+  clearTimeout(expiry)
+  const now = Date.now()
+  if (result.models && result.state !== 'legacy' && (now < started || now - started >= 6000)) {
+    result = {state:'unknown'}
+  }
+  health = result
+  if (result.models) {
+    retries = 0
+    nextCheck = result.state === 'legacy' ? now + 30000 : 0
+    result.until = result.state === 'legacy' ? nextCheck : started + 6000
+    expiry = setTimeout(() => {
+      health = null
+      if (el('message').dataset.transient === 'true') message()
+      render()
+    },result.until - now)
+    const current = [...modelField.options].slice(1)
+    if (current.length !== result.models.length || current.some((item,i) => item.disabled || item.value !== result.models[i])) {
+      setModels(result.models,edited ? modelField.value : '',edited)
+    }
+  } else {
+    if (el('message').dataset.transient === 'true') message()
+    if (result.state === 'desktop-offline' || result.state === 'busy') {
+      nextCheck = retries = 0
+    } else {
+      nextCheck = now + Math.min(60000,8000 * 2 ** retries)
+      retries = Math.min(3,retries + 1)
+    }
+  }
+  render()
+}
+
+async function observe(force = false) {
+  if (!client || !settings || busy || closing || document.hidden) return
+  if (checking) {
+    repeat ||= force
+    return
+  }
+  const current = revision
+  checking = true
+  const valid = () => current === revision && !document.hidden && !closing
+  try {
+    const [next,info] = await Promise.all([client.llm('get'),client.read(bridgeKey)])
+    if (!valid()) return
+    const incoming = provider.parsePair(info)
+    const changed = incoming?.session !== pair?.session || incoming?.address !== pair?.address
+    if (changed || !sameConnection(next) || conflict) {
+      resetHealth()
+      if (changed) {
+        launchNote = ''
+        launchError = false
+      }
+      adopt(next,incoming)
+      render()
+    }
+    if (panel() !== 'codex' || paused || !next.enabled || conflict || launchError || !localAddress(address()) ||
+        (manual && !bound()) || (!force && Date.now() < nextCheck)) return
+    const started = Date.now()
+    const url = address()
+    const result = await readHealth(client,next,url,managed() ? pair.session : undefined,valid)
+    if (valid()) {
+      if (result.models && next.baseUrl === url && !next.hasApiKey) verified = url
+      displayHealth(result,started)
+    }
+  } catch {
+    if (valid()) displayHealth({state:'unknown'},Date.now())
+  } finally {
+    checking = false
+    if (repeat) {
+      repeat = false
+      void observe(true)
+    }
+  }
+}
+
+let resumed = 0
+function resume(event) {
+  if (event.type === 'focus' && Date.now() - resumed < 500) return
+  resumed = Date.now()
+  revision++
+  resetHealth()
+  render()
+  if (!document.hidden) void observe(true)
+}
+const watcher = setInterval(observe,3000)
+document.addEventListener('visibilitychange',resume)
+window.addEventListener('pageshow',resume)
+window.addEventListener('focus',resume)
+if (window.parent === window) message('请在 FduNav 中打开插件。',true)
+else connect().then(host=>{ client = host; return refresh() })

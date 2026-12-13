@@ -1,8 +1,10 @@
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { join, delimiter, isAbsolute } from 'node:path'
+import { provider, version } from '../profile.mjs'
+import { spawn, execFileSync } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import { join, delimiter, isAbsolute, win32 } from 'node:path'
 import { createInterface } from 'node:readline'
 import { BridgeError, defaultModel, modelPattern, instructions, toolCall, formatUsage } from './protocol.mjs'
+import { codexPackage, storeWindow } from './health.mjs'
 
 const disabled = ['shell_tool', 'apps', 'plugins', 'hooks', 'image_generation', 'memories',
   'multi_agent', 'multi_agent_v2', 'browser_use', 'computer_use', 'code_mode', 'js_repl', 'shell_snapshot',
@@ -17,8 +19,51 @@ const overrides = [
   ...disabled.map(name => 'features.' + name + '=false')
 ]
 
+function cliEnv() {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) {
+    if (/^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|OPENAI_API_BASE)$/i.test(key)) delete env[key]
+  }
+  return env
+}
+
+function alive(pid) {
+  // Signal zero checks that the verified window owner still exists, without sending a signal.
+  try { return process.kill(pid, 0) } catch { return false }
+}
+
+export function storeCli(discover = storeWindow, canonical = realpathSync.native, run = execFileSync, running = alive) {
+  let cached
+  return () => {
+    if (cached && running(cached.pid)) {
+      try {
+        if (canonical(cached.file).toLowerCase() === cached.file.toLowerCase()) return cached.file
+      } catch {}
+    }
+    cached = null
+    let app
+    try { app = discover() } catch {
+      throw new BridgeError(503, '无法验证正在运行的 Codex 桌面版。请检查桌面版权限或单独安装官方 Codex CLI。')
+    }
+    if (!app || !codexPackage.test(app.path)) return
+    const file = win32.join(win32.dirname(app.path), 'resources', 'codex.exe')
+    try {
+      if (canonical(file).toLowerCase() !== file.toLowerCase()) throw Error()
+      const version = run(file, ['--version'], { cwd: win32.dirname(file), timeout: 2000, windowsHide: true, encoding: 'utf8',
+        maxBuffer: 1024, stdio: ['ignore', 'pipe', 'ignore'], env: cliEnv() })
+      if (!/^codex-cli \d+\./.test(version.trim()) || !running(app.pid)) throw Error()
+      cached = { pid: app.pid, file }
+      return file
+    } catch {
+      throw new BridgeError(503, '无法运行 Codex 桌面版内置 CLI。请检查执行权限或单独安装官方 Codex CLI。')
+    }
+  }
+}
+
+const bundled = storeCli()
+
 // Avoid shell invocation, including the Windows npm .cmd shim.
-export function executable() {
+export function executable(onBundle) {
   if (process.env.FDUNAV_CODEX_BIN) {
     const path = process.env.FDUNAV_CODEX_BIN
     if (!isAbsolute(path) || !existsSync(path)) throw new BridgeError(503, '请检查 FDUNAV_CODEX_BIN 的绝对路径。')
@@ -32,17 +77,17 @@ export function executable() {
     const npm = join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
     if (existsSync(npm)) return [process.execPath, npm]
   }
-  throw new BridgeError(503, '找不到 Codex CLI，请运行 npm install -g @openai/codex 并重新打开终端。')
+  const file = bundled()
+  if (file) {
+    onBundle?.()
+    return [file]
+  }
+  throw new BridgeError(503, '找不到 Codex CLI。请打开官方 Codex 桌面版，或运行 npm install -g @openai/codex 并重新打开终端。')
 }
 
-function startProcess(cwd) {
-  const [file, ...args] = executable()
-  const env = { ...process.env }
-  for (const key of Object.keys(env)) {
-    if (/^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|OPENAI_API_BASE)$/i.test(key)) delete env[key]
-  }
+function startProcess(cwd, [file, ...args]) {
   return spawn(file, [...args, 'app-server', '--stdio', ...overrides.flatMap(v => ['-c', v])],
-    { cwd, env, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'] })
+    { cwd, env: cliEnv(), windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'] })
 }
 
 function failure(stage) {
@@ -93,12 +138,13 @@ async function session(cwd, signal, run, launch) {
   }
   try {
     await call('initialize', {
-      clientInfo: { name: 'fdunav_codex', title: 'FduNav Codex', version: '1.0.0' },
+      clientInfo: { name: 'fdunav_codex', title: 'FduNav Codex', version },
       capabilities: { experimentalApi: true }
     })
     send({ method: 'initialized' })
     const auth = await call('account/read', { refreshToken: false })
-    if (auth.account?.type !== 'chatgpt') {
+    if (!auth.account) throw new BridgeError(401, '请运行 codex login 并使用 ChatGPT 登录。')
+    if (auth.account.type !== 'chatgpt') {
       throw new BridgeError(403, '请先执行 codex login 并选择 ChatGPT 登录。本程序不接受 API Key。')
     }
     return await run(call, receive)
@@ -123,7 +169,7 @@ async function catalog(call) {
     cursor = result.nextCursor
   } while (cursor && models.size < 500)
   if (!models.size) throw failure('读取模型列表')
-  return { models, preferred: preferred ?? models.values().next().value }
+  return { models, preferred: models.has(provider.preferredModel) ? provider.preferredModel : preferred ?? models.values().next().value }
 }
 
 async function thread(call, request, model, cwd) {
@@ -204,8 +250,16 @@ async function respond(receive, threadId, turnId, request, onDelta) {
   }
 }
 
-export function createCodex(cwd, launch = startProcess) {
+export function createCodex(cwd, launch, workspace = () => cwd) {
+  let desktopBound = false
+  launch ??= dir => {
+    let fromDesktop = false
+    const command = executable(() => { fromDesktop = true })
+    desktopBound = fromDesktop
+    return startProcess(dir, command)
+  }
   return {
+    desktopBound: () => desktopBound,
     models(signal) {
       return session(cwd, signal, async call => [defaultModel, ...(await catalog(call)).models], launch)
     },
@@ -214,7 +268,7 @@ export function createCodex(cwd, launch = startProcess) {
         const { models, preferred } = await catalog(call)
         const model = request.model === defaultModel ? preferred : request.model
         if (!models.has(model)) throw new BridgeError(404, '模型不在 Codex 列表中，请重新读取模型。')
-        const threadId = await thread(call, request, model, cwd)
+        const threadId = await thread(call, request, model, await workspace())
         const { turn } = await call('turn/start', {
           threadId, environments: [], input: [{ type: 'text', text: request.input, text_elements: [] }]
         })

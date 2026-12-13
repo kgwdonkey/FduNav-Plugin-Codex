@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as temp:
     env['OPENAI_API_KEY'] = 'fixture-only'
     env['CODEX_API_KEY'] = 'fixture-only'
     for repeat in range(2):
-        child = subprocess.Popen(['node', 'start.mjs'], cwd=package, stdout=subprocess.PIPE,
+        child = subprocess.Popen(['node', 'start.mjs', '--manual'], cwd=package, stdout=subprocess.PIPE,
                                  env=env, text=True, encoding='utf-8')
         try:
             base = next(line.strip() for line in child.stdout if line.startswith('http://'))
@@ -49,8 +49,7 @@ with tempfile.TemporaryDirectory() as temp:
                 child.send_signal(signal.SIGINT)
                 assert child.wait(timeout=5) == 0
     pairing = directory / '.fdunav-codex' / 'pairing'
-    assert pairing.is_file()
+    assert pairing.is_file() and pairing.read_text().strip() == original.split('/')[-2]
     if os.name != 'nt':
         assert pairing.stat().st_mode & 0o077 == 0
-    print('Extracted startup, isolated pairing, model discovery, completion and restart passed.'
-          + (' POSIX pairing permissions verified.' if os.name != 'nt' else ' Windows ACLs not checked.'))
+    print('Extracted startup, isolated pairing, model discovery, completion and restart passed.')

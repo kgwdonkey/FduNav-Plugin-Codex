@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { BridgeError, parseChat } from './protocol.mjs'
+import { createHealth } from './health.mjs'
 
 const maxBytes = 4 * 1024 * 1024
 
@@ -70,19 +71,30 @@ async function complete(codex, request, res, signal) {
   }
 }
 
-export function createBridge(codex, pairing, report = () => {}) {
+export function createBridge(codex, pairing, report = () => {}, options) {
   if (!/^[0-9a-f]{32}$/.test(pairing)) throw new Error('配对地址无效。')
   const root = '/' + pairing + '/v1'
+  const health = options && createHealth(codex, options)
   let active = 0
   const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     const models = req.method === 'GET' && req.url === root + '/models'
+    const probe = health && req.method === 'GET' && req.url === root + '/health/models'
     const chat = req.method === 'POST' && req.url === root + '/chat/completions'
     if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== '127.0.0.1:' + req.socket.localPort ||
         'origin' in req.headers || 'sec-fetch-site' in req.headers ||
-        'authorization' in req.headers || (!models && !chat)) {
+        'authorization' in req.headers || (!models && !chat && !probe)) {
       return json(res, 404, { error: { message: '接口不可用。' } })
+    }
+    if (probe) {
+      try {
+        const ids = await health.read()
+        if (!res.destroyed) json(res, 200, { object: 'list', data: ids.map(id => ({ id })) })
+      } catch {
+        if (!res.destroyed) json(res, 503, { error: { message: '无法检查连接状态。' } })
+      }
+      return
     }
     if (active >= 4) return json(res, 429, { error: { message: '请稍后重试。' } })
     active++
@@ -90,15 +102,21 @@ export function createBridge(codex, pairing, report = () => {}) {
     const timeout = AbortSignal.timeout(models ? 25000 : 230000)
     const signal = AbortSignal.any([client.signal, timeout])
     res.once('close', () => client.abort())
+    let request
     try {
       if (models) {
         const ids = await codex.models(signal)
+        health?.record(ids)
         json(res, 200, { object: 'list', data: ids.map(id => ({ id, object: 'model', owned_by: 'codex' })) })
       } else {
-        await complete(codex, await readChat(req), res, signal)
+        request = await readChat(req)
+        await complete(codex, request, res, signal)
+        health?.chat(request.model)
       }
     } catch (error) {
       if (res.destroyed || client.signal.aborted) return
+      if (models) health?.record(null, timeout.aborted ? 'unknown' : 'offline')
+      if (request) health?.chat(request.model, error)
       const problem = timeout.aborted ? new BridgeError(504, 'Codex 请求超时。')
         : error instanceof BridgeError ? error : new BridgeError(502, 'Codex 本地连接失败。')
       if (problem.status >= 500 || [403, 429].includes(problem.status)) report(problem.message)
@@ -109,6 +127,7 @@ export function createBridge(codex, pairing, report = () => {}) {
       active--
     }
   })
+  if (health) server.once('close', health.close)
   server.maxConnections = 24
   return server
 }

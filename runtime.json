@@ -1,0 +1,18 @@
+{
+  "transport": "codex",
+  "acceptLegacyPair": true,
+  "name": "Codex",
+  "authLabel": "ChatGPT 登录",
+  "recipient": "OpenAI",
+  "mark": "mark.svg",
+  "preferredModel": "gpt-6.1-terra",
+  "labels": { "gpt-6.1-terra": "GPT-6.1 Terra" },
+  "automaticModel": "codex-default",
+  "capabilities": { "workspace": true },
+  "port": 46357,
+  "storage": {
+    "pair": "desktop-v1", "workspace": "folder-request-v1",
+    "launchRequest": "launcher-request-v1", "launchReply": "launcher-reply-v1"
+  },
+  "navigation": { "chat": "page.chat" }
+}

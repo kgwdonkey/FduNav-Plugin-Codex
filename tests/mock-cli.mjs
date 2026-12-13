@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
 
 const scenario = process.argv[2]
+const useTerra = scenario === 'app-server' || scenario === 'terra'
 if (scenario === 'app-server') {
   assert.equal(process.env.CODEX_API_KEY, undefined)
   assert.equal(process.env.OPENAI_API_KEY, undefined)
@@ -28,14 +29,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       result({ account: { type: scenario === 'apiKey' ? 'apiKey' : 'chatgpt' } })
       break
     case 'model/list':
-      result({ data: [{ model: 'mock-model', isDefault: true }, { model: 'hidden', hidden: true }] })
+      result({ data: [...(useTerra ? [{ model: 'gpt-6.1-terra' }] : []), { model: 'mock-model', isDefault: true }, { model: 'hidden', hidden: true }] })
       break
     case 'config/read':
       result({ config: { mcp_servers: { example: {} } } })
       break
     case 'thread/start':
       thread = params
-      assert.equal(thread.model, 'mock-model')
+      assert.equal(thread.model, useTerra ? 'gpt-6.1-terra' : 'mock-model')
+      if (process.env.FIXTURE_CWD) assert.equal(thread.cwd, process.env.FIXTURE_CWD)
       assert.equal(thread.ephemeral, true)
       assert.deepEqual(thread.environments, [])
       assert.equal(thread.approvalPolicy, 'never')
@@ -76,7 +78,16 @@ for await (const line of createInterface({ input: process.stdin })) {
       let text = 'OK'
       if (prompt === 'summary') text = '{"relevance":"related","summary":"讲座通知"}'
       if (prompt === 'daily') text = '[{"kind":"news","title":"讲座","evidence":"参加讲座"}]'
-      if (history) {
+      if (prompt.startsWith('{')) {
+        const q = JSON.parse(prompt)
+        if (q.notice) text = JSON.stringify({ relevance:'related', summary: '讲座通知' })
+        if (q.data?.body) text = JSON.stringify([{kind:'news',title:'讲座',evidence:'参加讲座'}])
+        if (q.data?.items) text = JSON.stringify({overview:'今天有讲座',advice:[{itemId:'',text:'提前到场',action:''}]})
+        if (q.turns) text = JSON.stringify({facts:['模拟事实'], actions:[], pending:[], preferences:[],
+          memories:[{kind:'preference',text:'偏好简洁',evidence:'喜欢简洁的回复',confidence:0.9}]})
+        if (q.draft) text = q.corrections ? '修订后的内容' : JSON.stringify({corrections:['请简化'], facts:[]})
+      }
+      if (history?.at(-1).type === 'function_call_output') {
         assert.equal(history.at(-1).type, 'function_call_output')
         assert.equal(history.at(-1).call_id, history.at(-2).call_id)
         assert.equal(history.at(-2).name, 'fdunav_list_events')

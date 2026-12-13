@@ -1,19 +1,27 @@
 """Build the installable release from an explicit list of runtime files."""
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import json
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 root = Path(__file__).resolve().parent
-files = [
-    'plugin.json', 'index.html', 'style.css', 'fdunav.mjs', 'page.mjs', 'README.md',
-    'start.cmd', 'start.mjs', 'bridge/codex.mjs', 'bridge/http.mjs', 'bridge/protocol.mjs',
-]
+assets = json.loads((root / 'files.json').read_text(encoding='utf-8'))
+files = assets['page'] + assets['launcher']
+assert len(set(files)) == len(files)
+for name in files:
+    part = PurePosixPath(name)
+    assert not part.is_absolute() and '..' not in part.parts and (root / part).resolve().is_relative_to(root)
+manifest = json.loads((root/'plugin.json').read_text(encoding='utf-8'))
+assert not manifest.get('pages') and manifest['views'] == {'settings.llm': 'index.html'}
+assert all(entry in assets['page'] for entry in manifest['views'].values())
+assert json.loads((root/'runtime.json').read_text(encoding='utf-8'))['mark'] in assets['page']
 with ZipFile(root / 'package.zip', 'w') as archive:
     for name in files:
         data = (root / name).read_bytes()
-        if name == 'start.cmd':
+        if name.endswith('.cmd'):
             data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
         entry = ZipInfo(name)
-        entry.external_attr = 0o100644 << 16
+        entry.create_system = 3
+        entry.external_attr = (0o100755 if name.endswith('.command') else 0o100644) << 16
         archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
 with ZipFile(root / 'package.zip') as archive:
     assert archive.testzip() is None
