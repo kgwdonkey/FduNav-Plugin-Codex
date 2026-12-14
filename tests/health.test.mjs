@@ -4,6 +4,7 @@ import { once, EventEmitter } from 'node:events'
 import { get } from 'node:http'
 import { tmpdir } from 'node:os'
 import { PassThrough } from 'node:stream'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { codexPackage, createHealth, desktopProbe } from '../bridge/health.mjs'
 import { storeCli } from '../bridge/codex.mjs'
 import { createBridge } from '../bridge/http.mjs'
@@ -15,12 +16,16 @@ const app = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1209.5187.0_x64__2p
 const models = ['codex-default', 'mock-model']
 const ready = ['fdunav-health-v1', 'session-' + session, 'desktop-running', 'cli-ready',
   'model-codex-default', 'model-mock-model']
+const checking = [...ready.slice(0, 3), 'cli-checking']
+const unavailable = [...ready.slice(0, 3), 'cli-offline']
+const unknown = [...ready.slice(0, 3), 'cli-unknown']
 
-async function serve(t, api, options) {
+async function serve(t, api, options, inspect = () => {}) {
   const server = createBridge(api, pairing, undefined, options)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close() })
+  inspect(server)
   return 'http://127.0.0.1:' + server.address().port + '/' + pairing + '/v1'
 }
 
@@ -99,6 +104,8 @@ test('only a desktop-bound CLI loses its readiness immediately with the desktop 
   assert.deepEqual(await health.read(), [...ready.slice(0, 2), 'desktop-unknown', 'cli-unknown'])
   assert.equal(calls, 0)
   state = 'running'
+  assert.deepEqual(await health.read(), checking)
+  await nextTurn()
   assert.deepEqual(await health.read(), ready)
   assert.equal(calls, 1)
   health.close()
@@ -197,18 +204,184 @@ test('catalog refresh is lazy, shared, read-only and discards revoked models or 
   assert.equal(calls, 0)
   time++
   const snapshots = await Promise.all([health.read(), health.read(), health.read()])
-  for (const ids of snapshots) assert.deepEqual(ids, ready.with(-1, 'model-replacement'))
-  assert.equal(calls, 1)
+  for (const ids of snapshots) assert.deepEqual(ids, ready)
   assert.equal(checks, 2)
+  await nextTurn()
+  assert.equal(calls, 1)
+  assert.deepEqual(await health.read(), ready.with(-1, 'model-replacement'))
   time += 60000
-  const offline = [...ready.slice(0, 3), 'cli-offline']
-  assert.deepEqual(await health.read(), offline)
+  assert.deepEqual(await health.read(), ready.with(-1, 'model-replacement'))
+  await nextTurn()
+  assert.deepEqual(await health.read(), unavailable)
   time += 9999
-  assert.deepEqual(await health.read(), offline)
+  assert.deepEqual(await health.read(), unavailable)
   assert.equal(calls, 2)
   time++
+  assert.deepEqual(await health.read(), checking)
+  await nextTurn()
   assert.deepEqual(await health.read(), ready)
   assert.equal(calls, 3)
+  health.close()
+})
+
+test('a 12.29s refresh leaves each desktop probe responsive and a reconnect joins it', { timeout: 3000 }, async t => {
+  let time = 0, state = 'running', server, calls = 0
+  const slow = Promise.withResolvers(), started = Promise.withResolvers()
+  const url = await serve(t, {
+    healthModels(signal) { calls++; started.resolve(signal); return slow.promise },
+    models() { assert.fail('implicit refresh must not sync a workspace') }
+  }, { session, models, now: () => time, desktop: () => state }, value => { server = value })
+  time = 60000
+  assert.deepEqual(await probe(url), ready)
+  const underlying = await started.promise
+  const visitor = new AbortController()
+  const waiting = server.refreshModels(visitor.signal)
+  const reconnect = server.refreshModels()
+  visitor.abort()
+  await assert.rejects(waiting, { name: 'AbortError' })
+  for (time = 63000; time <= 72000; time += 3000) {
+    state = time === 66000 ? 'offline' : 'running'
+    assert.deepEqual(await probe(url), ready.with(2, 'desktop-' + state))
+  }
+  assert.equal(calls, 1)
+  assert.ok(!underlying.aborted)
+  time = 72290
+  const replacement = ['codex-default', 'new-model']
+  slow.resolve(replacement)
+  assert.deepEqual(await reconnect, replacement)
+  assert.deepEqual(await probe(url), ready.with(-1, 'model-new-model'))
+})
+
+test('grace ends 85s after the last verified catalog, even if a query started late', async () => {
+  let time = 0
+  const slow = Promise.withResolvers()
+  const health = createHealth({ healthModels: () => slow.promise }, {
+    session, models, now: () => time, desktop: () => 'running'
+  })
+  time = 80000
+  assert.deepEqual(await health.read(), ready)
+  await nextTurn()
+  time = 84999
+  assert.deepEqual(await health.read(), ready)
+  time = 85000
+  assert.deepEqual(await health.read(), checking)
+  slow.resolve(['codex-default', 'restored'])
+  await nextTurn()
+  assert.deepEqual(await health.read(), ready.with(-1, 'model-restored'))
+  health.close()
+})
+
+test('sleep and backwards clock jumps discard pre-suspend results and recover only on fresh evidence', async () => {
+  let time = 0
+  const jobs = []
+  const manual = Promise.withResolvers()
+  const health = createHealth({
+    models: () => manual.promise,
+    healthModels(signal) {
+      const next = Promise.withResolvers()
+      jobs.push({ ...next, signal })
+      return next.promise
+    }
+  }, { session, models, now: () => time, desktop: () => 'running' })
+  time = 60000
+  assert.deepEqual(await health.read(), ready)
+  await nextTurn()
+  time += 8 * 3600000
+  assert.deepEqual(await health.read(), checking)
+  assert.ok(jobs[0].signal.aborted)
+  await nextTurn()
+  jobs[0].resolve(['codex-default', 'stale'])
+  await nextTurn()
+  assert.deepEqual(await health.read(), checking)
+  jobs[1].resolve(models)
+  await nextTurn()
+  assert.deepEqual(await health.read(), ready)
+  time += 5000
+  assert.deepEqual(await health.read(), ready)
+  time -= 1000
+  assert.deepEqual(await health.read(), checking)
+  await nextTurn()
+  time += 8 * 3600000
+  jobs[2].resolve(['codex-default', 'arrived-after-sleep'])
+  await nextTurn()
+  assert.deepEqual(await health.read(), checking)
+  await nextTurn()
+  jobs[3].resolve(['codex-default', 'recovered'])
+  await nextTurn()
+  assert.deepEqual(await health.read(), ready.with(-1, 'model-recovered'))
+  assert.equal(jobs.length, 4)
+  const oldRequest = health.requestModels(new AbortController().signal)
+  time += 8 * 3600000
+  assert.deepEqual(await health.read(), checking)
+  await nextTurn()
+  jobs[4].resolve(models)
+  await nextTurn()
+  manual.resolve(['codex-default', 'old-manual'])
+  await assert.rejects(oldRequest, { name: 'TimeoutError' })
+  assert.deepEqual(await health.read(), ready)
+  health.close()
+})
+
+test('a cold, hung CLI times out, drops late data and waits for a new query before retrying', async () => {
+  let time = 0, calls = 0, first
+  const slow = Promise.withResolvers()
+  const health = createHealth({
+    async healthModels(signal) {
+      if (++calls > 1) return models
+      first = signal
+      return slow.promise
+    }
+  }, { session, models: [], now: () => time, desktop: () => 'running' })
+  assert.deepEqual(await health.read(), checking)
+  await nextTurn()
+  time = 24999
+  assert.deepEqual(await health.read(), checking)
+  time++
+  assert.deepEqual(await health.read(), unknown)
+  assert.equal(first.reason.name, 'TimeoutError')
+  slow.resolve(['codex-default', 'late'])
+  await nextTurn()
+  time = 34999
+  assert.deepEqual(await health.read(), unknown)
+  time += 3600000
+  await nextTurn()
+  assert.equal(calls, 1)
+  assert.deepEqual(await health.read(), checking)
+  await nextTurn()
+  assert.deepEqual(await health.read(), ready)
+  assert.equal(calls, 2)
+  health.close()
+})
+
+test('desktop-bound exit aborts an in-flight refresh and a late reply cannot revive the session', async () => {
+  let time = 0, state = 'running', signal
+  const slow = Promise.withResolvers()
+  const health = createHealth({
+    desktopBound: () => true,
+    healthModels(input) { signal = input; return slow.promise }
+  }, { session, models, now: () => time, desktop: () => state })
+  time = 60000
+  assert.deepEqual(await health.read(), ready)
+  await nextTurn()
+  state = 'offline'
+  assert.deepEqual(await health.read(), unavailable.with(2, 'desktop-offline'))
+  assert.ok(signal.aborted)
+  slow.resolve(models)
+  await nextTurn()
+  assert.deepEqual(await health.read(), unavailable.with(2, 'desktop-offline'))
+  state = 'running'
+  assert.deepEqual(await health.read(), checking)
+  health.close()
+})
+
+test('explicit refresh propagates the real CLI failure and invalidates cached models immediately', async () => {
+  const denied = new BridgeError(401, 'login required')
+  const health = createHealth({ healthModels() { throw denied } }, {
+    session, models, desktop: () => 'running'
+  })
+  assert.deepEqual(await health.read(), ready)
+  await assert.rejects(health.refreshModels(), error => error === denied)
+  assert.deepEqual(await health.read(), unavailable)
   health.close()
 })
 
@@ -222,14 +395,49 @@ test('a late probe cannot overwrite a newer catalog failure or a manual refresh'
       return models
     }
   }, { session, desktop: () => 'running' })
-  const pending = probe(url)
+  assert.deepEqual(await probe(url), checking)
   await started.promise
   assert.equal((await fetch(url + '/models')).status, 401)
   slow.resolve(['codex-default', 'stale'])
-  assert.deepEqual(await pending, [...ready.slice(0, 3), 'cli-offline'])
+  assert.deepEqual(await probe(url), unavailable)
   error = false
   assert.equal((await fetch(url + '/models')).status, 200)
   assert.deepEqual(await probe(url), ready)
+})
+
+test('a pending /models request supplies health checks and an older reply cannot overwrite the newer one', async t => {
+  const started = Promise.withResolvers(), first = Promise.withResolvers()
+  let reads = 0, extra = 0, server
+  const url = await serve(t, {
+    models() {
+      if (++reads > 1) return models
+      started.resolve()
+      return first.promise
+    },
+    healthModels() { extra++; return models }
+  }, { session, desktop: () => 'running' }, value => { server = value })
+  const request = fetch(url + '/models')
+  await started.promise
+  assert.deepEqual(await probe(url), checking)
+  const joined = server.refreshModels()
+  first.resolve(models)
+  assert.deepEqual(await joined, models)
+  assert.equal((await request).status, 200)
+  assert.deepEqual(await probe(url), ready)
+  assert.equal(extra, 0)
+
+  const stale = Promise.withResolvers()
+  let previous = true
+  const health = createHealth({ models: () => previous ? stale.promise : models }, {
+    session, desktop: () => 'running'
+  })
+  const old = health.requestModels(new AbortController().signal)
+  previous = false
+  await health.requestModels(new AbortController().signal)
+  stale.resolve(['codex-default', 'obsolete'])
+  await old
+  assert.deepEqual(await health.read(), ready)
+  health.close()
 })
 
 test('an outstanding health check does not take up a chat slot', { timeout: 3000 }, async t => {
@@ -289,9 +497,9 @@ test('failed desktop detection, empty catalogs and cancellation never return rea
     started.resolve(signal)
     return new Promise(() => {})
   } }, { session, desktop })
-  const pending = waiting.read()
+  assert.deepEqual(await waiting.read(), checking.with(2, 'desktop-unknown'))
   const signal = await started.promise
   waiting.close()
   assert.ok(signal.aborted)
-  assert.deepEqual(await pending, [...ready.slice(0, 2), 'desktop-unknown', 'cli-unknown'])
+  await assert.rejects(waiting.refreshModels(), { name: 'AbortError' })
 })

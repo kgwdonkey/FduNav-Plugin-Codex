@@ -1,0 +1,11 @@
+{
+  "name": "fdunav-plugin-codex",
+  "private": true,
+  "scripts": {
+    "bundle": "node tools/build-helper.mjs",
+    "build": "python build.py"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

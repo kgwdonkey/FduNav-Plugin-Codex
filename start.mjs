@@ -7,7 +7,7 @@ import { activate } from './fdunav.mjs'
 import { provider as profile, manifest } from './profile.mjs'
 
 async function setup(client, { url, models, pair }) {
-  console.log('正在检查 FduNav 桌面版插件…')
+  console.log('正在检查 FduNav 插件及桌面组件权限…')
   await installPage(client, confirm)
   const old = await client.llm('get')
   const preferred = profile.initial(models,old,url)
@@ -27,7 +27,7 @@ async function setup(client, { url, models, pair }) {
       }
     }
   } else {
-    console.log('已自动配对。请打开「设置 → LLM」完成切换。')
+    console.log('已自动配对。请打开「设置 → LLM」或「托盘 → 桌面组件 → Codex 连接」完成切换。')
   }
   await pair(client)
   await client.open()

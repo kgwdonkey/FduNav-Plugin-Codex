@@ -51,11 +51,15 @@ export async function summarize(sdk, text, output, stop) {
 
 ## 设置页和启动按钮
 
-v1.3.0 只注册 `views["settings.llm"]`。点击「原版 LLM 设置」会关闭当前页面的消息通道，由 FduNav 的 PluginFrame 显示 LlmPanel。设置页的挂载和销毁不控制本机进程。宿主不支持通道关闭事件时，可以通过插件管理恢复原版设置。
+v1.4.0 沿用 API 1 和 `views["settings.llm"]`，另注册 `codex-settings` 独立窗口。整窗主题没有原生设置入口时，用户可从系统托盘的「桌面组件」打开窗口。首次增加 `widgets` 权限时由用户重新启用插件。原有插件无需修改清单。
+
+当宿主在握手中声明 `capabilities.settings` 时，设置替换页通过 `settings.showOriginal()` 返回原版 LLM 设置，独立窗口通过 `settings.open("settings.llm")` 请求宿主导航。旧宿主沿用关闭页面端口回退和原有组件导航。页面卸载不会启停本机服务。
 
 `connector.mjs` 负责本机连接的启停。点击「启动连接」会写入 `launcher-request-v1`，其中只有固定动作 `start`、随机请求编号和时间。用户手动运行的 `helper.mjs` 通过桌面 CLI 确认当前插件、设置视图和启用状态，然后发布 `desktop-v1` 配对和带同一编号的 `launcher-reply-v1`。`stop` 请求还会带上会话标识，助手核对归属后只关闭自己管理的当前服务。独立启动程序和其他模型服务不会收到关闭命令。状态检测只读，不使用旧 API Key，不产生推理请求。
 
-如果后续宿主提供启动能力，可在此处增加能力检测，在支持的宿主上改用由用户确认、由宿主管理的固定连接程序。调用参数无需接受可执行文件路径、命令行或环境变量。继续使用会话匹配和健康检查来确认启动结果，启动与修改全局 LLM 设置仍是两个独立动作。
+仅在握手声明 `capabilities.nativeHelper` 时，用户点击启动按钮才会触发 `nativeHelper.wake()`。宿主负责选择、授权和校验外部单文件助手。插件不提交路径、命令行或环境变量。助手进程启动后，页面发出 `launcher-probe-v1`，等待带同一随机编号和版本的 `launcher-alive-v1`，然后再发新的启动请求。未授权、文件变动或应答失效时停止操作。旧宿主仍可手动打开助手或设置 Windows 登录待命。
+
+助手待命、服务配对、连接状态与保存全局设置分别核验。新版助手接受 v1.3.1 原始清单的启停请求，但不会为旧页面确认新版唤醒协议。原生能力见 [FduNav 主程序 PR #61](https://github.com/CPJiNan/FduNav-Desktop/pull/61)。
 
 ## 随上游升级
 

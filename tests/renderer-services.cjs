@@ -1,11 +1,21 @@
 const {contextBridge,ipcRenderer}=require('electron')
 const call=name=>(...args)=>ipcRenderer.invoke('test-service',name,args)
 const noop=()=>()=>{}
-contextBridge.exposeInMainWorld('fdunavServices',{
+const isWidget=process.argv.includes('--fdunav-plugin-widget')
+const services={
   plugins:{onOpenManager:noop,onNavigateMain:noop,get:call('getPlugins')},
   llm:{get:call('get'),models:call('models'),test:call('test'),save:call('save'),setEnabled:call('setEnabled')},
   memory:{get:async()=>({ok:true,data:{items:[],enabled:false,username:''}})},
   chat:{usage:async()=>({ok:false,error:'离线环境'})}
+}
+contextBridge.exposeInMainWorld('fdunavServices',isWidget ? {llm:services.llm} : services)
+if(isWidget)contextBridge.exposeInMainWorld('pluginWidgets',{
+  widget:true,context:call('context'),invoke:call('widgets'),
+  onChanged(callback){
+    const listener=(_,value)=>callback(value)
+    ipcRenderer.on('widget-changed',listener)
+    return ()=>ipcRenderer.removeListener('widget-changed',listener)
+  }
 })
 contextBridge.exposeInMainWorld('pluginStorage',{get:call('storage'),set:call('set')})
 const report=msg=>ipcRenderer.send('event',msg)

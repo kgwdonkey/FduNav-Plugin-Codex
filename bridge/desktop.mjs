@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { existsSync, realpathSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { id, version, bridgeKey, provider, manifest } from '../profile.mjs'
 import { powershell } from './workspace.mjs'
 import assets from '../files.json' with { type:'json' }
@@ -24,14 +24,16 @@ function windowsPackage(dir) {
 }
 
 function runningPackage(expected) {
+  const windowOnly = process.versions.electron ? 'Where-Object { $_.MainWindowHandle -ne 0 } | ' : ''
   const script = [
     '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
     '$session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId',
-    'Get-Process -Name FduNav -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session | Select-Object Id,Path | ConvertTo-Json -Compress'
+    'Get-Process -Name FduNav -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session | ' +
+      windowOnly + 'Select-Object Id,Path | ConvertTo-Json -Compress'
   ].join('; ')
   try {
     const output = execFileSync(powershell(), ['-NoProfile', '-NonInteractive', '-Command', script],
-      { windowsHide: true, encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] })
+      { windowsHide: true, encoding: 'utf8', timeout: 3500, stdio: ['ignore', 'pipe', 'ignore'] })
     const apps = [JSON.parse(output)].flat().filter(p => p.Id !== process.pid && p.Path && isAbsolute(p.Path) &&
       (!expected || p.Path.toLowerCase() === expected.toLowerCase()))
     if (new Set(apps.map(p => p.Path)).size !== 1) return
@@ -152,6 +154,19 @@ export function compatibleUpgrade(from, to) {
   return !!a && !!b && a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && a[2] <= b[2]))
 }
 
+export function matchesPage(page, { allowPrevious = false } = {}) {
+  if (page?.id !== id || page.apiVersion !== manifest.apiVersion || !Array.isArray(page.permissions) ||
+      !isDeepStrictEqual(page.views, manifest.views) || page.pages?.length || page.operations ||
+      page.hostPermissions?.length || page.accessPermissions?.length) return false
+  // A user can replace the external helper before updating the installed UI.
+  // Only v1.3.1's exact, narrower declaration can continue to use start/stop.
+  if (allowPrevious && page.version === '1.3.1') {
+    return isDeepStrictEqual(page.permissions, ['llm']) && !page.widgets?.length
+  }
+  return page.version === version && isDeepStrictEqual(page.permissions.toSorted(), manifest.permissions.toSorted()) &&
+    isDeepStrictEqual(page.widgets, manifest.widgets)
+}
+
 export async function installPage(client, consent = async () => false) {
   async function inspect() {
     const state = await client.plugins('get')
@@ -160,10 +175,12 @@ export async function installPage(client, consent = async () => false) {
   }
   const old = await inspect()
   if (old && !compatibleUpgrade(old.manifest.version,version)) throw Error('检测到其他版本的「' + manifest.name + '」，已保留原安装。')
+  const changed = '插件版本或权限声明不一致，请在 FduNav 插件管理中检查安装。'
+  if (old?.manifest.version === version && !matchesPage(old.manifest)) throw Error(changed)
   if (old?.enabled && old.manifest.version === version) return
-  const disabled = '已保留禁用状态，请在 FduNav 插件管理中启用「' + manifest.name + '」后重试。'
-  if (old && !old.enabled && !await consent('允许更新并启用「' + manifest.name + '」，接管「设置 → LLM」页面及模型设置权限？')) {
-    throw Error(disabled)
+  const action = !old ? '安装并启用' : old.manifest.version === version ? '启用' : '更新并启用'
+  if (!await consent('允许' + action + '「' + manifest.name + '」并授予 LLM 设置和桌面组件权限？\n插件将替换「设置 → LLM」页面，并提供独立的桌面组件入口。')) {
+    throw Error(old && !old.enabled ? '已保留禁用状态。' : '已取消操作，未更改插件。')
   }
   if (old?.manifest.version !== version) {
     // Never give the host a user folder (e.g. Downloads) as a plugin directory.
@@ -180,13 +197,8 @@ export async function installPage(client, consent = async () => false) {
     }
   }
   const current = await inspect()
-  if (current?.manifest.version !== version) throw Error('插件版本已变化，请在 FduNav 插件管理中检查安装。')
-  if (!current.enabled) {
-    if (old?.enabled && !await consent('新版「' + manifest.name + '」会替换「设置 → LLM」页面。允许重新启用？')) {
-      throw Error(disabled)
-    }
-    await client.plugins('set-enabled', { id, enabled: true })
-  }
+  if (!matchesPage(current?.manifest)) throw Error(changed)
+  if (!current.enabled) await client.plugins('set-enabled', { id, enabled: true })
 }
 
 export async function publishPair(client, address, models, workspace, session, managedByHelper = false) {

@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as temp:
                FDUNAV_CODEX_PORT=str(port), FDUNAV_CLI_BIN=str(root/'tests/mock-host.mjs'))
     def read(name):
         return json.loads((home/name).read_text(encoding='utf-8'))
-    def run(args, confirm=False):
+    def run(args, confirmations=0):
         master, slave = pty.openpty()
         child = subprocess.Popen(args, cwd=package, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  stdin=slave)
@@ -30,11 +30,11 @@ with tempfile.TemporaryDirectory() as temp:
                 assert c, output.decode(errors='replace')
                 output.extend(c)
                 if output.endswith(b'[Y/n] '):
-                    assert confirm, 'Unexpected prompt'
+                    assert confirmations > 0, 'Unexpected prompt'
                     os.write(master,b'\n')
-                    confirm=False
+                    confirmations -= 1
                 if output.endswith('停止。'.encode()): break
-            assert not confirm
+            assert confirmations == 0
             assert 'http://127.0.0.1' not in output.decode(), output
             return output.decode()
         finally:
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as temp:
             child.wait(timeout=5)
             os.close(slave)
             os.close(master)
-    assert '已连接 GPT-6.1 Terra' in run(['sh','start.command'], True)
+    assert '已连接 GPT-6.1 Terra' in run(['sh','start.command'], 2)
     pair = read('desktop-v1')
     assert read('settings.json')['baseUrl']==pair['address']
     assert read('settings.json')['model']=='gpt-6.1-terra'
@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert read('settings.json')['hasApiKey'] and read('settings.json')['model']=='existing'
     (home/'settings.json').unlink()
     env['FIXTURE_CWD']=str(workspace)
-    assert '已连接 GPT-6.1 Terra' in run(['node','start.mjs','--workspace',str(workspace)],True)
+    assert '已连接 GPT-6.1 Terra' in run(['node','start.mjs','--workspace',str(workspace)],1)
     assert read('desktop-v1')['workspace']['name']==workspace.name
     assert str(home) not in json.dumps(read('desktop-v1'))
     assert '已恢复连接' in run(['node','start.mjs','--workspace','auto'])

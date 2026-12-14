@@ -35,7 +35,8 @@ function alive(pid) {
 export function storeCli(discover = storeWindow, canonical = realpathSync.native, run = execFileSync, running = alive) {
   let cached
   return () => {
-    if (cached && running(cached.pid)) {
+    const age = cached && Date.now() - cached.checked
+    if (cached && age >= 0 && age < 60000 && running(cached.pid)) {
       try {
         if (canonical(cached.file).toLowerCase() === cached.file.toLowerCase()) return cached.file
       } catch {}
@@ -52,7 +53,7 @@ export function storeCli(discover = storeWindow, canonical = realpathSync.native
       const version = run(file, ['--version'], { cwd: win32.dirname(file), timeout: 2000, windowsHide: true, encoding: 'utf8',
         maxBuffer: 1024, stdio: ['ignore', 'pipe', 'ignore'], env: cliEnv() })
       if (!/^codex-cli \d+\./.test(version.trim()) || !running(app.pid)) throw Error()
-      cached = { pid: app.pid, file }
+      cached = { pid: app.pid, file, checked: Date.now() }
       return file
     } catch {
       throw new BridgeError(503, '无法运行 Codex 桌面版内置 CLI。请检查执行权限或单独安装官方 Codex CLI。')
@@ -63,12 +64,13 @@ export function storeCli(discover = storeWindow, canonical = realpathSync.native
 const bundled = storeCli()
 
 // Avoid shell invocation, including the Windows npm .cmd shim.
-export function executable(onBundle) {
+export function executable(onBundle, privateBin) {
   if (process.env.FDUNAV_CODEX_BIN) {
     const path = process.env.FDUNAV_CODEX_BIN
     if (!isAbsolute(path) || !existsSync(path)) throw new BridgeError(503, '请检查 FDUNAV_CODEX_BIN 的绝对路径。')
     return path.endsWith('.js') ? [process.execPath, path] : [path]
   }
+  if (privateBin && existsSync(privateBin)) return [privateBin]
   if (process.platform !== 'win32') return ['codex']
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     if (!isAbsolute(dir)) continue
@@ -250,11 +252,11 @@ async function respond(receive, threadId, turnId, request, onDelta) {
   }
 }
 
-export function createCodex(cwd, launch, workspace = () => cwd) {
+export function createCodex(cwd, launch, workspace = () => cwd, privateBin) {
   let desktopBound = false
   launch ??= dir => {
     let fromDesktop = false
-    const command = executable(() => { fromDesktop = true })
+    const command = executable(() => { fromDesktop = true }, privateBin)
     desktopBound = fromDesktop
     return startProcess(dir, command)
   }

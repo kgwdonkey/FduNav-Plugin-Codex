@@ -7,6 +7,7 @@
   ],
   "launcher": [
     "files.json", "start.cmd", "start.command", "start.mjs",
+    "fdunav-codex-helper.cjs", "login.mjs",
     "helper.cmd", "stop-helper.cmd", "helper.command", "helper.mjs", "bridge/launcher.mjs", "bridge/health.mjs",
     "bridge/desktop.mjs", "bridge/download.mjs", "bridge/workspace.mjs",
     "bridge/bootstrap.mjs", "bridge/codex.mjs", "bridge/http.mjs",

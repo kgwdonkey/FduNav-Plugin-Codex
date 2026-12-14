@@ -1,5 +1,15 @@
 # 验证范围
 
+## v1.4.0
+
+- Windows 上通过下列 80 项 Node 测试，并完成浏览器交互、原版样式对照和两种 Electron 入口测试。安装包用构建脚本生成，安装后逐项比对 38 个文件。
+- 用本机原版 FduNav 测试覆盖升级，原有 8 个其他插件、当前整窗主题、模型设置和密钥保存标记不变。映景壁纸下首次用命令行打开时曾读到窗口已创建但不可见。重新打开及在 FduNav 主窗口运行时复测，均可显示和关闭。核验了当前用户的登录快捷方式及其启动参数，助手待命时不监听模型端口。
+- 在临时配置中通过 FduNav 调用本机 Codex 的 GPT-6.1 Terra，发送只要求回复 OK 的测试请求，耗时约 7.5 秒。未使用已保存的 API Key。等待模型缓存过期后，状态先进入核验中，约 9.5 秒后恢复在线。停止测试连接后，端口关闭，助手仍可应答。此结果只代表测试时的账号、网络及设备。
+- 在 Windows 独立用户目录用桌面版从 1.3.1 覆盖安装，核对因新增 `widgets` 而需要再次启用，确认无新增侧栏。分别选中莱茵生命 1.0.0、映景壁纸 1.0.3、蔚蓝校园 1.0.0，检查独立窗口默认关闭、可从组件列表打开。用宿主渲染器与模拟数据复核窗口拖动、锁定、切换模式与关闭。
+- 在原版桌面程序验证手动助手和单文件助手。用模拟 CLI 复查慢启动、休眠后缓存过期、桌面端退出、登录失效、助手重启、残留进程锁与重复请求。验证旧版页面仍可通过同版本协议启停连接。待命探测不得启动模型或监听端口。
+- 在 [宿主改动 #61](https://github.com/CPJiNan/FduNav-Desktop/pull/61) 的独立 Windows 测试包中联调了 1.4.0 预览版与旧 1.3.1。验证原版和上述三种主题中的设置、返回与回退。原生唤醒测试使用模拟的文件选择、授权和模型回复，单独验证了正式助手的待命应答。这些宿主功能以实际版本的握手能力为准。
+- 未重启用户电脑，未关闭正在使用的 Codex 桌面端。未在 macOS 或 Linux 桌面环境验证新版，也未逐个测试市场中的所有第三方主题。
+
 ## v1.3.1
 
 参考 [FduNav Desktop da0a099](https://github.com/CPJiNan/FduNav-Desktop/commit/da0a099896dc5b92ed1383811c59a75700052b71)。Windows 测试使用本地 3bd511c 的宿主源码、已编译的渲染界面、Electron 45、Node 24.18、Python 3.14 与 Edge。对照过两版的插件 API、LLM 设置和嵌入逻辑。未修改宿主。
@@ -18,12 +28,14 @@
 
 ```powershell
 $env:FDUNAV_ROOT = 'D:\work\FduNav-Desktop'
+npm ci --ignore-scripts
 python build.py
 node tools/sync-native.mjs --check
-node --test --test-isolation=none --test-timeout=45000 --test-reporter=spec tests/bridge.test.mjs tests/host.mjs tests/setup.test.mjs tests/adapters.test.mjs tests/health.test.mjs tests/helper.test.mjs tests/connector.test.mjs
+node --test --test-isolation=none --test-timeout=60000 --test-reporter=spec tests/bridge.test.mjs tests/host.mjs tests/setup.test.mjs tests/adapters.test.mjs tests/health.test.mjs tests/helper.test.mjs tests/connector.test.mjs
 python tests/startup.py
 python tests/ui.py
 & "$env:FDUNAV_ROOT\node_modules\electron\dist\electron.exe" tests/electron-view.cjs
+& "$env:FDUNAV_ROOT\node_modules\electron\dist\electron.exe" tests/electron-view.cjs --widget
 ```
 
 `tests/electron-view.cjs` 要求宿主已生成 out/renderer。它在独立临时目录中运行，可以把 `FDUNAV_TEST_OUTPUT` 设为现有目录保存日志和模拟截图。UI 测试需 Python Playwright 和 Chromium，可通过 `FDUNAV_CHROMIUM` 指定浏览器可执行文件路径。macOS 或 Linux 可另运行 `python3 tests/desktop.py` 核验传统双击启动脚本的伪终端流程。

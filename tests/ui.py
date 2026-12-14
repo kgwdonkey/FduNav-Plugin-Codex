@@ -25,19 +25,54 @@ window.desktop = 'running'
 window.cli = 'ready'
 window.failed = []
 window.route = ''
-iframe.onload = () => {
+window.widgetEvents = []
+window.hostEvents = []
+window.pings = []
+window.wakeResult = {ok:true,status:'started'}
+window.acknowledge = nonce => {store['launcher-alive-v1']={status:'ready',version:window.version,nonce}}
+window.widgetState = {id:'codex-settings',pluginId:'local.fdunav.codex',locked:false,visible:false}
+function attach(target,widget=false) {
   const channel = new MessageChannel()
   window.canSwitch = 'onclose' in channel.port1
-  channel.port1.addEventListener('close',()=>{window.native=true})
+  if (widget) window.setWidget = flags => {
+    Object.assign(widgetState,flags)
+    channel.port1.postMessage({type:'signal',name:'state',value:{widget:widgetState}})
+  }
+  channel.port1.addEventListener('close',()=>{if(!widget) window.native=true})
   channel.port1.onmessage = ({data:r}) => {
     if(r.type !== 'request') return
     const [method, args] = r.args
     let value
-    if (r.method==='navigate') window.route = method
+    if (r.method==='nativeHelper' || r.method==='settings') {
+      if (!window.useNative) throw Error('unavailable host capability')
+      hostEvents.push({method:r.method,args:r.args,time:Date.now()})
+      if (r.method==='nativeHelper') {
+        if (r.args.length!==1) throw Error('unexpected native parameters')
+        if (method==='status') value={ok:true,status:'unbound'}
+        else if (method==='wake') value=wakeResult
+        else throw Error('unsupported helper action')
+      } else if (!widget && method==='showOriginal' && r.args.length===1) window.native=true
+      else if (widget && method==='open' && args==='settings.llm') window.route=args
+      else throw Error('invalid settings action')
+    }
+    else if (r.method==='widgets') {
+      if (!widget) throw Error('unexpected widget action')
+      widgetEvents.push({method,args})
+      if (method==='getState') value=widgetState
+      else if (method==='navigate') window.route=args.route
+      else if (method==='close') window.widgetClosed=args.id
+      else if (method!=='setDragRegions') throw Error('unexpected widget method')
+    }
+    else if (r.method==='navigate') window.route = method
     else if (r.method==='storage') {
       if (method==='get') value=store[args] ?? null
       else if (method==='set') {
         store[args.key]=args.value
+        if(args.key==='launcher-probe-v1') {
+          if (!window.useNative) throw Error('old host cannot probe for an assistant')
+          pings.push(args.value)
+          if (window.alreadyRunning) acknowledge(args.value.nonce)
+        }
         if(args.key==='launcher-request-v1') {
           launches.push(args.value)
           const {nonce}=args.value
@@ -60,7 +95,7 @@ iframe.onload = () => {
       else throw new Error('unknown operation ' + method)
     } else {
       const [input] = args
-      calls.push({method, input})
+      calls.push({method, input, widget})
       switch(method){
         case 'llm.get': value=settings; break
         case 'llm.setEnabled': settings.enabled=input;value=settings;break
@@ -73,7 +108,7 @@ iframe.onload = () => {
               return
             }
             value=['fdunav-health-v1','desktop-'+desktop,'cli-'+cli,'session-'+(window.session || pair.session),
-              ...pair.models.map(id=>'model-'+id),...failed.map(id=>'failed-'+id)]
+              ...(cli==='ready'?pair.models.map(id=>'model-'+id):[]),...failed.map(id=>'failed-'+id)]
             if (window.hold) {
               window.releaseHealth=()=>channel.port1.postMessage({type:'result',id:r.id,ok:true,value:{ok:true,data:value}})
               return
@@ -95,8 +130,17 @@ iframe.onload = () => {
     }
     channel.port1.postMessage({type:'result',id:r.id,ok:true,value:r.method==='call'?{ok:true,data:value}:value})
   }
-  iframe.contentWindow.postMessage({type:'fdunav:connect',apiVersion:1,pluginId:'local.fdunav.codex',
-    surface:'settings.llm'},'*',[channel.port2])
+  target.contentWindow.postMessage({type:'fdunav:connect',apiVersion:1,pluginId:'local.fdunav.codex',
+    surface:widget?'widget.codex-settings':'settings.llm',state:widget?{widget:widgetState}:{},
+    capabilities:window.useNative?{settings:true,nativeHelper:true}:undefined},'*',[channel.port2])
+}
+iframe.onload = () => attach(iframe)
+window.addWidget = () => {
+  const w=iframe.cloneNode()
+  w.id='widget'
+  w.style.cssText='position:absolute;top:0;left:0;width:800px;height:720px'
+  w.onload=()=>attach(w,true)
+  document.body.append(w)
 }
 </script>"""
 
@@ -436,6 +480,19 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     resume()
     expect(get('state')).to_contain_text('CLI 不可用')
     expect(get('chat')).to_be_disabled()
+    page.evaluate("cli='checking'")
+    resume()
+    expect(get('state')).to_contain_text('正在验证模型')
+    expect(get('state')).to_have_attribute('data-online','false')
+    expect(get('chat')).to_be_disabled()
+    expect(get('start')).to_be_disabled()
+    page.evaluate("desktop='offline'")
+    expect(get('state')).to_contain_text('桌面端已退出',timeout=4500)
+    expect(get('connection-note')).to_contain_text('正在验证')
+    page.evaluate("desktop='running';cli='unknown'")
+    expect(get('state')).to_contain_text('模型待确认',timeout=4500)
+    page.evaluate("cli='ready'")
+    expect(get('state')).to_contain_text('已连接',timeout=4500)
     page.evaluate("cli='ready';failed=['gpt-6.1-terra']")
     resume()
     expect(get('state')).to_contain_text('模型请求失败')
@@ -538,6 +595,109 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     else:
         page.wait_for_function("window.route==='settings.plugins'")
     assert page.evaluate("window.route!=='settings.llm'")
+
+    page.goto('https://host.invalid/')
+    frame=page.frames[-1]
+    expect_mode('off','off')
+    get('mode-codex').click()
+    page.evaluate("addWidget()")
+    page.wait_for_function("widgetEvents.some(x=>x.method==='getState')")
+    widget=page.frames[-1]
+    win=lambda name:widget.locator('#'+name)
+    expect(win('widget-titlebar')).to_be_visible()
+    page.evaluate('setWidget({visible:true,locked:true})')
+    expect(win('widget-status')).to_contain_text('锁定')
+    assert not page.evaluate('calls.some(x=>x.widget)')
+    page.evaluate('setWidget({locked:false})')
+    expect(win('mode-off')).to_have_attribute('aria-pressed','true')
+    page.wait_for_function("widgetEvents.some(x=>x.method==='setDragRegions')")
+    drag=page.evaluate("widgetEvents.filter(x=>x.method==='setDragRegions').at(-1).args[0]")
+    assert 0 < drag['width'] <= win('widget-close').bounding_box()['x'] and drag['height']>0
+    win('mode-api').click()
+    win('configure-api').click()
+    page.wait_for_function("window.route==='settings.llm'")
+    expect(win('widget-titlebar')).to_be_visible()
+    assert not page.evaluate("window.native")
+    win('mode-codex').click()
+    win('start').click()
+    expect(win('connection-note')).to_contain_text('正在启动')
+    frame.evaluate("document.getElementById('start').click()")
+    expect(get('mode-notice')).to_contain_text('另一窗口')
+    assert page.evaluate('launches.length')==1
+    page.evaluate('reply()')
+    expect(win('state')).to_contain_text('已配对')
+    expect(get('state')).to_contain_text('已配对',timeout=5000)
+    win('clear').check()
+    win('llm-enable').click()
+    expect(win('state')).to_contain_text('已连接')
+    expect(get('state')).to_contain_text('已连接',timeout=5000)
+    assert page.evaluate("calls.filter(x=>x.method==='llm.save').length") == 1
+    page.locator('#widget').screenshot(animations='disabled',path=str(Path(gettempdir())/'fdunav-ui-widget.png'))
+    win('llm-response-limit').fill('26')
+    page.evaluate('setWidget({locked:true})')
+    expect(win('state')).to_have_attribute('data-online','false')
+    page.evaluate('setWidget({locked:false})')
+    expect(win('state')).to_contain_text('已连接')
+    expect(win('llm-response-limit')).to_have_value('26')
+    page.evaluate("document.querySelector('#widget').style.width='380px'")
+    page.wait_for_function("widgetEvents.filter(x=>x.method==='setDragRegions').at(-1).args[0].width<380")
+    assert widget.evaluate("document.querySelector('main').scrollWidth <= innerWidth")
+    win('widget-close').click()
+    expect(win('widget-status')).to_contain_text('放弃')
+    assert not page.evaluate('window.widgetClosed')
+    win('widget-close').click()
+    page.wait_for_function("window.widgetClosed==='codex-settings'")
+
+    page.add_init_script('window.useNative=true;window.version='+json.dumps(json.loads(package.read('plugin.json'))['version']))
+    page.goto('https://host.invalid/')
+    frame=page.frames[-1]
+    expect_mode('off','off')
+    get('mode-api').click()
+    expect_mode('api','off')
+    assert page.evaluate('!hostEvents.length && !pings.length && !launches.length')
+    get('mode-codex').click()
+    page.wait_for_function('pings.length===1')
+    expect(get('connection-note')).to_contain_text('fdunav-codex-helper.cjs')
+    frame.evaluate("document.querySelector('#start').addEventListener('click',()=>window.clicked=Date.now(),true)")
+    get('start').click()
+    expect(get('connection-note')).to_contain_text('正在等待助手确认')
+    page.wait_for_function('pings.length===2')
+    assert 0 <= page.evaluate("hostEvents.find(x=>x.args[0]==='wake').time")-frame.evaluate('window.clicked') < 1000
+    assert page.evaluate("!launches.length && pings[0].nonce!==pings[1].nonce")
+    page.evaluate("acknowledge(pings[0].nonce)")
+    page.wait_for_timeout(500)
+    assert not page.evaluate('launches.length')
+    page.evaluate("acknowledge(pings[1].nonce)")
+    page.wait_for_function('launches.length===1')
+    page.evaluate('reply()')
+    expect(get('state')).to_contain_text('已配对')
+    assert page.evaluate("calls.every(x=>x.method==='llm.get')")
+    page.evaluate("window.wakeResult={ok:false,code:'cancelled',error:pair.address}")
+    get('start').click()
+    expect(get('connection-note')).to_contain_text('已取消唤醒')
+    assert address not in frame.locator('body').inner_text()
+    assert page.evaluate("pings.length===2 && launches.length===1")
+    get('settings').click()
+    page.wait_for_function('window.native')
+    assert page.evaluate("hostEvents.at(-1).args[0]==='showOriginal'")
+    page.goto('https://host.invalid/')
+    frame=page.frames[-1]
+    expect_mode('off','off')
+    page.evaluate('window.alreadyRunning=true')
+    get('mode-codex').click()
+    expect(get('connection-note')).to_contain_text('助手已待命')
+    get('start').click()
+    page.wait_for_function('launches.length===1')
+    assert page.evaluate("pings.length===1 && !hostEvents.some(x=>x.args[0]==='wake')")
+    page.evaluate('reply()')
+    expect(get('state')).to_contain_text('已配对')
+    page.evaluate('widgetState.visible=true;addWidget()')
+    page.wait_for_function("!!window.setWidget")
+    widget=page.frames[-1]
+    win('settings').click()
+    page.wait_for_function("window.route==='settings.llm'")
+    assert page.evaluate("hostEvents.some(x=>x.method==='settings' && x.args[0]==='open')")
+    assert not page.evaluate('window.native')
     assert not failures, failures
     print('UI: API Key, Codex and off modes, explicit activation, restore, stop, pairing, health, model failures, workspace, prompt edits and original settings access passed.')
     if reference:

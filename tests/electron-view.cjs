@@ -7,6 +7,7 @@ if (!workspace || !require('node:path').isAbsolute(workspace)) throw Error('Set 
 const pkg = join(__dirname,'..')
 const manifest = require(join(pkg,'plugin.json'))
 const assets = require(join(pkg,'files.json'))
+const standalone = process.argv.includes('--widget')
 const dir = mkdtempSync(join(require('node:os').tmpdir(),'fdunav-llm-test-'))
 const evidence = process.env.FDUNAV_TEST_OUTPUT
 const log = msg => {
@@ -28,15 +29,20 @@ app.whenReady().then(async()=>{
     let source=readFileSync(join(pkg,path))
     if (path==='page.mjs') {
       ++mounted
-      source=Buffer.concat([source, Buffer.from('\n;('+exercise.toString()+')('+mounted+')\n')])
+      const scenario=standalone ? exerciseWidget : exercise
+      source=Buffer.concat([source, Buffer.from('\n;('+scenario.toString()+')('+mounted+')\n')])
     }
     return new Response(source,{headers:{'Content-Type':types[path.split('.').pop()]+'; charset=utf-8','Content-Security-Policy':csp,'Cache-Control':'no-store'}})
   })
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_,cb)=>cb({cancel:true}))
-  const win=new BrowserWindow({show:false,width:1200,height:890,webPreferences:{
+  const widget=manifest.widgets[0]
+  const state={pluginId:manifest.id,id:widget.id,title:widget.title,open:true,visible:false,
+    locked:false,alwaysOnTop:false,bounds:{x:0,y:0,width:widget.width,height:widget.height}}
+  const win=new BrowserWindow({show:false,width:standalone?widget.width:1200,height:standalone?widget.height:890,webPreferences:{
+    additionalArguments:standalone?['--fdunav-plugin-widget']:[],
     preload:join(__dirname,'renderer-services.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false,offscreen:true
   }})
-  const count = {models:0,health:0,save:0,toggles:[]}
+  const count = {models:0,health:0,save:0,toggles:[],drag:0,openSettings:0,close:0}
   const fakePair={address:'http://127.0.0.1:46899/'+'f'.repeat(32)+'/v1',protocol:1,transport:'codex',capabilities:{workspace:true},workspace:{},session:'faf47c87-63f7-40fd-920a-f63bb6870237',models:['codex-default','gpt-6.1-terra']}
   const stored={...require(join(pkg,'native','host.json')).defaults,enabled:true,hasApiKey:true,baseUrl:'https://example.invalid/v1',model:'my-api-model'}
   const storage={'desktop-v1':fakePair}
@@ -44,6 +50,18 @@ app.whenReady().then(async()=>{
   ipcMain.handle('test-service',async (ev,name,args)=>{
     if (ev.sender !== win.webContents || ev.senderFrame!==ev.sender.mainFrame) throw Error('scope')
     const ok = data=>({ok:true,data})
+    if(standalone && name==='context')return ok({manifest,widget,state})
+    if(standalone && name==='widgets'){
+      const [owner,op,input]=args
+      if(owner!==manifest.id)throw Error('Unexpected widget owner')
+      if(op==='getState' && input.id===widget.id)return ok(state)
+      if(!state.visible || state.locked)throw Error('inactive widget')
+      if(op==='setDragRegions' && input[0]?.width>0 && input[0]?.height>0) count.drag++
+      else if(op==='navigate' && input.route==='settings.llm') count.openSettings++
+      else if(op==='close' && input.id===widget.id) count.close++
+      else throw Error('Unexpected widget action '+op)
+      return ok(null)
+    }
     if(name==='getPlugins') return ok({safeMode:false,installed:[{manifest,enabled:true}],issues:[],navigateMain:{route:'settings.llm',pluginId:manifest.id}})
     if(name==='get') return ok(stored)
     if(name==='storage') return ok(storage[args[1]] ?? null)
@@ -77,22 +95,65 @@ app.whenReady().then(async()=>{
       if(msg==='simulate-codex') Object.assign(stored,{hasApiKey:false,baseUrl:fakePair.address,model:fakePair.models[1]})
       if(msg==='bridge-off') reachable=false
       if(msg==='recover'){gui='running';reachable=true}
-      if(evidence && /^capture-(settings|offline|api|off)$/.test(msg)) {
+      if(standalone && ['show','lock','unlock','hide'].includes(msg)){
+        state.visible=msg!=='hide'
+        state.locked=msg==='lock'
+        win.webContents.send('widget-changed',state)
+      }
+      if(evidence && /^capture-(settings|offline|api|off|widget)$/.test(msg)) {
         win.webContents.invalidate()
         await new Promise(resolve=>setTimeout(resolve,250))
         const img=await win.webContents.capturePage()
         writeFileSync(join(evidence,msg+'.png'),img.toPNG())
       }
       if(msg.startsWith('ERROR')) app.exit(1)
-      if(msg==='success') {log(JSON.stringify(count));app.exit(count.save===0?0:1)}
+      if(msg==='success') {
+        log(JSON.stringify(count))
+        const valid=!standalone || (count.drag>0 && count.openSettings===1 && count.close===1 &&
+          !count.toggles.length && !count.save && !count.models && !count.health)
+        app.exit(valid && count.save===0?0:1)
+      }
     })
   })
   win.webContents.on('console-message',event=>{
     if(event.level==='error') log('Renderer error '+String(event.message).slice(0,160))
   })
   setTimeout(()=>{log('timeout');app.exit(2)},46000)
-  await win.loadFile(join(workspace,'out','renderer','index.html'))
+  await win.loadFile(join(workspace,'out','renderer','index.html'),standalone?{hash:'plugin-widget'}:{})
 }).catch(e=>{log(e.stack);app.exit(1)})
+
+async function exerciseWidget(){
+  const send=name=>window.parent.postMessage('test:'+name,'*')
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+  const el=name=>document.getElementById(name)
+  const main=document.querySelector('main')
+  async function until(ok,label) {
+    for(let i=0;i<90;i++){if(ok())return;await wait(50)}
+    throw Error(label)
+  }
+  try {
+    await until(()=>!el('widget-titlebar').hidden && main.inert,'hidden widget initialized')
+    send('show')
+    await until(()=>!main.inert && !el('panel-api').hidden && !el('settings').disabled,'widget visible')
+    if(!navigator.locks || !el('widget-drag').offsetWidth || el('effective').dataset.mode!=='api')throw Error('context')
+    await wait(250)
+    send('capture-widget')
+    await wait(500)
+    send('lock')
+    await until(()=>main.inert,'locked')
+    send('unlock')
+    await until(()=>!main.inert,'unlocked')
+    send('hide')
+    await until(()=>main.inert,'hidden')
+    send('show')
+    await until(()=>!main.inert && !el('settings').disabled,'reopened')
+    el('settings').click()
+    await wait(350)
+    el('widget-close').click()
+    await wait(350)
+    send('success')
+  } catch(e) { send('ERROR '+e.message) }
+}
 
 async function exercise(mount){
   const el = id => document.getElementById(id)

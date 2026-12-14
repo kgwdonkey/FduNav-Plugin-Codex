@@ -50,6 +50,7 @@ export function createProfile(spec) {
 }
 export const provider = createProfile(runtime)
 export const { id, version } = manifest
+export const widgetId = manifest.widgets[0].id
 export const bridgeKey = provider.storage.pair
 export const folderKey = provider.storage.workspace
 export const initialModel = provider.initial

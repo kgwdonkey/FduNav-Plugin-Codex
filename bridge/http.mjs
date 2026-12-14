@@ -105,8 +105,8 @@ export function createBridge(codex, pairing, report = () => {}, options) {
     let request
     try {
       if (models) {
-        const ids = await codex.models(signal)
-        health?.record(ids)
+        const ids = await (health ? health.requestModels(signal) : codex.models(signal))
+        signal.throwIfAborted()
         json(res, 200, { object: 'list', data: ids.map(id => ({ id, object: 'model', owned_by: 'codex' })) })
       } else {
         request = await readChat(req)
@@ -115,9 +115,8 @@ export function createBridge(codex, pairing, report = () => {}, options) {
       }
     } catch (error) {
       if (res.destroyed || client.signal.aborted) return
-      if (models) health?.record(null, timeout.aborted ? 'unknown' : 'offline')
       if (request) health?.chat(request.model, error)
-      const problem = timeout.aborted ? new BridgeError(504, 'Codex 请求超时。')
+      const problem = timeout.aborted || error?.name === 'TimeoutError' ? new BridgeError(504, 'Codex 请求超时。')
         : error instanceof BridgeError ? error : new BridgeError(502, 'Codex 本地连接失败。')
       if (problem.status >= 500 || [403, 429].includes(problem.status)) report(problem.message)
       const body = { error: { message: problem.message } }
@@ -127,7 +126,10 @@ export function createBridge(codex, pairing, report = () => {}, options) {
       active--
     }
   })
-  if (health) server.once('close', health.close)
+  if (health) {
+    server.refreshModels = health.refreshModels
+    server.once('close', health.close)
+  }
   server.maxConnections = 24
   return server
 }

@@ -22,7 +22,7 @@ if (!process.env.FDUNAV_ROOT) throw Error('请将 FDUNAV_ROOT 设为 FduNav-Desk
 const root = pathToFileURL(resolve(process.env.FDUNAV_ROOT, 'src') + '/').href
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === 'electron') return { shortCircuit: true, url: 'data:text/javascript,export const safeStorage={},net={},app={once(){}},shell={}' }
+    if (specifier === 'electron') return { shortCircuit: true, url: 'data:text/javascript,export const safeStorage={},net={},app={once(){}},shell={},BrowserWindow={},dialog={},screen={getPrimaryDisplay:()=>({workArea:{x:0,y:0,width:1920,height:1080}}),getDisplayMatching:()=>screen.getPrimaryDisplay()}' }
     const offline = {
       './campus-research': 'export class CampusBudget{};export class CampusResearchService{}',
       './research-reader': 'export function readWebPage(){throw Error("offline")}',
@@ -46,6 +46,8 @@ registerHooks({
 })
 const { PluginStore } = await import(root + 'main/plugin-store.ts')
 const { PluginStorage } = await import(root + 'main/plugin-storage.ts')
+const { PluginWidgetManager } = await import(root + 'main/plugin-widgets.ts')
+const { authorizeWidgetChannel } = await import(root + 'main/plugin-widget-authorization.ts')
 const { PluginRuntime } = await import(root + 'renderer/src/plugins/runtime.ts')
 const { PluginConnection } = await import(root + 'plugin-sdk/connection.ts')
 const { registerLlmHandlers } = await import(root + 'main/llm.ts')
@@ -70,7 +72,8 @@ async function install(t) {
   assert.deepEqual(state.issues, [])
   const plugin = state.installed[0]
   assert.equal(plugin.enabled, true)
-  assert.deepEqual(plugin.manifest.permissions, ['llm'])
+  assert.deepEqual(plugin.manifest.permissions, ['llm','widgets'])
+  assert.deepEqual(plugin.manifest.widgets, manifest.widgets)
   assert.ok((await store.readme(id)).markdown.includes('Codex'))
   for (const asset of [...assets.page, ...assets.launcher]) {
     assert.ok(await store.asset(id, asset))
@@ -84,6 +87,33 @@ test('upstream archive installer, consent, reload, assets and LLM settings repla
   assert.equal(runtime.pages.size, 0)
   assert.equal(runtime.views.size, 1)
   assert.equal(runtime.views.get('settings.llm').entry, 'index.html')
+})
+
+test('an app theme does not suppress the user-opened settings widget or grant unrelated access', async t => {
+  const state = await install(t)
+  state.application = 'local.theme'
+  state.installed.push({enabled:true,manifest:{id:state.application,name:'Theme',permissions:[],views:{app:'theme.html'}}})
+  const manager = new PluginWidgetManager({getPluginWidgetPreferences() {return null}},()=>state)
+  const [widget] = manager.list()
+  assert.equal(widget.id,'codex-settings')
+  assert.equal(widget.pluginId,id)
+  assert.equal(widget.visible,false)
+  assert.equal(widget.open,false)
+  await manager.restore()
+  assert.equal(manager.list()[0].open,false)
+  const page = state.installed[0].manifest
+  for (const channel of ['llm:get','llm:save','llm:set-enabled','llm:models','llm:test','plugins:storage-set','plugins:storage-get']) {
+    assert.equal(authorizeWidgetChannel(page,false,channel,{id}),true)
+    assert.equal(authorizeWidgetChannel(page,true,channel,{id}),['llm:get','plugins:storage-get'].includes(channel))
+  }
+  for (const action of ['setDragRegions','close','navigate']) {
+    assert.equal(authorizeWidgetChannel(page,false,'plugins:widgets',{pluginId:id,action}),true)
+    assert.equal(authorizeWidgetChannel(page,true,'plugins:widgets',{pluginId:id,action}),false)
+  }
+  assert.equal(authorizeWidgetChannel(page,false,'plugins:storage-get',{id:'local.other'}),false)
+  assert.equal(authorizeWidgetChannel(page,false,'chat:get',{}),false)
+  state.safeMode = true
+  assert.deepEqual(manager.list(),[])
 })
 
 test('real plugin RPC, settings, model list, connection test, summary, daily, SSE and tool round-trip', async t => {
@@ -187,7 +217,7 @@ test('desktop auto-install and pairing use upstream directories, permissions and
     },
     write: (key,value) => storage.set(id, key, value)
   }
-  await installPage(client)
+  await installPage(client,async () => true)
   await store.reload()
   assert.ok(store.snapshot(false).installed[0].enabled)
   assert.ok(await store.asset(id, 'mark.svg'))
@@ -223,7 +253,7 @@ test('one Terra connection serves all upstream LLM consumers with an in-memory S
     server.closeAllConnections()
     server.close()
     db.close()
-    await rm(dir, {recursive:true, force:true})
+    await rm(dir, {recursive:true, force:true, maxRetries:5})
   })
   const address = 'http://127.0.0.1:' + server.address().port + '/' + pairing + '/v1'
   const llm = registerLlmHandlers(db,register)

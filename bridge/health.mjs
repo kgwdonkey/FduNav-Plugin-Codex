@@ -1,9 +1,10 @@
 import { spawn, execFile, execFileSync } from 'node:child_process'
-import { once } from 'node:events'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { provider } from '../profile.mjs'
 import { powershell } from './workspace.mjs'
+import { BridgeError } from './protocol.mjs'
 
 // Codex Desktop now ships as ChatGPT.exe. The CLI, tray helpers and ordinary
 // ChatGPT windows must not count as an open Codex desktop.
@@ -122,17 +123,30 @@ export function desktopProbe(platform = process.platform, launch = spawn) {
   return () => 'unknown'
 }
 
+const freshMs = 60000, checkMs = 25000, retryMs = 10000
+
+// A reconnect can stop waiting without cancelling the probe other readers share.
+async function waitFor(promise, signal) {
+  if (!signal) return promise
+  signal.throwIfAborted()
+  const cancelled = Promise.withResolvers()
+  const abort = () => cancelled.reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  try { return await Promise.race([promise, cancelled.promise]) }
+  finally { signal.removeEventListener('abort', abort) }
+}
+
 export function createHealth(codex, { session, models, desktop = desktopProbe(), now = Date.now }) {
   if (typeof session !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(session)) {
     throw Error('配对会话无效。')
   }
-  const stopped = new AbortController()
   const failed = new Set()
-  let cli = 'unknown', ids = [], checked, revision = 0, pending
+  let cli = 'unknown', ids = [], checked, lastTime, pending, job, manual
+  let closed = false, recheck = false
 
-  function record(list, status = 'offline') {
-    revision++
-    checked = now()
+  function store(list, status, time) {
+    checked = time
+    recheck = false
     const choices = provider.choices(list)
     ids = choices.length && provider.recognize(list) ? [provider.automaticModel, ...choices] : []
     cli = ids.length ? 'ready' : status
@@ -140,39 +154,137 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
       for (const model of failed) if (!ids.includes(model)) failed.delete(model)
     }
   }
-  if (models) record(models)
 
-  async function refresh() {
-    const age = now() - checked
-    if (age >= 0 && age < (cli === 'ready' ? 60000 : 10000)) return
-    const start = revision
-    const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(3500)])
+  function cancel(reason) {
+    const previous = job
+    job = null
+    previous?.controller.abort(reason)
+  }
+
+  function expire(time) {
+    const deadline = job.started + checkMs
+    cancel(new DOMException('Codex 模型列表读取超时。', 'TimeoutError'))
+    store(null, 'unknown', Math.min(deadline, time))
+  }
+
+  // Timers may not run while the computer sleeps. Check the wall clock on
+  // both entry and completion so a pre-sleep result cannot renew the cache.
+  function clock() {
+    const time = now()
+    if (time < lastTime) {
+      manual = null
+      cancel()
+      store(null, 'unknown', undefined)
+    } else {
+      if (job && time - job.started >= checkMs) expire(time)
+      if (manual && time - manual.started >= checkMs) {
+        store(null, 'unknown', manual.started + checkMs)
+        manual = null
+      }
+    }
+    lastTime = time
+    return time
+  }
+
+  function record(list, status = 'offline') {
+    cancel()
+    store(list, status, clock())
+  }
+  if (models?.length) record(models)
+
+  // Explicit /models requests may also sync a workspace. Keep that behavior
+  // and let health checks reuse their result without starting a second CLI.
+  function requestModels(signal) {
+    const request = { started: clock() }
+    manual = request
+    request.promise = loadManual(request, signal)
+    return request.promise
+  }
+
+  async function loadManual(request, signal) {
     try {
-      // The launcher's normal /models handler also handles folder requests.
-      // Only the dedicated, read-only account/catalog call is used here.
+      const list = await waitFor(codex.models(signal), signal)
       signal.throwIfAborted()
-      const list = await Promise.race([
-        (codex.healthModels ?? codex.models).call(codex, signal),
-        once(signal, 'abort')
-      ])
-      signal.throwIfAborted()
-      if (revision === start) record(list)
-    } catch {
-      if (revision === start) record(null, signal.aborted ? 'unknown' : 'offline')
+      const elapsed = clock() - request.started
+      if (elapsed < 0 || elapsed >= checkMs) throw new DOMException('Codex 请求超时。', 'TimeoutError')
+      if (manual === request) record(list)
+      return list
+    } catch (error) {
+      if (manual === request && error?.name !== 'AbortError') {
+        record(null, error?.name === 'TimeoutError' ? 'unknown' : 'offline')
+      }
+      throw error
+    } finally {
+      if (manual === request) manual = null
     }
   }
 
+  async function load(current) {
+    const { signal } = current.controller
+    const timer = setTimeout(() => {
+      if (job === current) expire(now())
+    }, checkMs).unref()
+    try {
+      // Let the HTTP health response leave before even resolving the CLI binary.
+      await nextTurn()
+      signal.throwIfAborted()
+      const read = codex.healthModels ?? codex.models
+      const list = await waitFor(read.call(codex, signal), signal)
+      signal.throwIfAborted()
+      const time = clock()
+      signal.throwIfAborted()
+      if (!provider.recognize(list) || !provider.choices(list).length) {
+        throw new BridgeError(502, 'Codex 没有返回可用模型。')
+      }
+      store(list, 'ready', time)
+      return list
+    } catch (error) {
+      if (job === current) {
+        const time = clock()
+        if (job === current) store(null, error?.name === 'TimeoutError' ? 'unknown' : 'offline', time)
+      }
+      throw signal.aborted ? signal.reason : error
+    } finally {
+      clearTimeout(timer)
+      if (job === current) job = null
+    }
+  }
+
+  async function refreshModels(signal) {
+    signal?.throwIfAborted()
+    if (closed) throw new DOMException('连接已关闭。', 'AbortError')
+    const time = clock()
+    if (manual) return waitFor(manual.promise, signal)
+    if (!job) {
+      job = { controller: new AbortController(), started: time }
+      job.promise = load(job)
+    }
+    return waitFor(job.promise, signal)
+  }
+
   async function snapshot() {
-    const bound = codex.desktopBound?.()
-    const [state] = await Promise.all([Promise.resolve().then(desktop).catch(() => 'unknown'), !bound && refresh()])
+    const state = await Promise.resolve().then(desktop).catch(() => 'unknown')
     const gui = ['running', 'offline'].includes(state) ? state : 'unknown'
     const header = ['fdunav-health-v1', 'session-' + session, 'desktop-' + gui]
-    if (bound && gui !== 'running') {
-      checked = undefined
+    if (closed) return [...header, 'cli-unknown']
+    if (codex.desktopBound?.() && gui !== 'running') {
+      manual = null
+      cancel()
+      store(null, 'unknown', undefined)
       return [...header, 'cli-' + gui]
     }
-    if (bound) await refresh()
-    return [...header, 'cli-' + cli,
+
+    const time = clock()
+    const age = time - checked
+    if (!manual && !job && (recheck || checked === undefined || age >= (cli === 'ready' ? freshMs : retryMs))) {
+      void refreshModels().catch(() => {})
+    }
+    // Only previously verified models get a bounded grace period during a
+    // refresh. A cold start, a long sleep or a failed check needs new evidence.
+    if (cli !== 'ready' || age >= freshMs + checkMs) {
+      return [...header, job || manual ? 'cli-checking' : 'cli-' + cli]
+    }
+    return [...header, 'cli-ready',
       ...ids.map(id => 'model-' + id), ...ids.filter(id => failed.has(id)).map(id => 'failed-' + id)]
   }
 
@@ -182,16 +294,19 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
       return pending
     },
     record,
+    requestModels,
+    refreshModels,
     chat(model, error) {
       if (!error) {
         failed.delete(model)
         if (ids.includes(model)) return
       } else if (ids.includes(model)) failed.add(model)
-      revision++
-      checked = undefined
+      cancel()
+      recheck = true
     },
     close() {
-      stopped.abort()
+      closed = true
+      cancel()
       desktop.close?.()
     }
   }

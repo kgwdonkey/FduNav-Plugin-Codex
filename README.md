@@ -2,13 +2,19 @@
 
 在 **设置 → LLM** 里选择自己的 API Key、用 ChatGPT 登录的 Codex，或关闭 LLM。聊天、通知摘要、日报和获授权的插件沿用 FduNav 的全局模型。安装插件后会保留当前配置，侧栏不会增加入口。
 
-[下载 v1.3.1 安装包 package.zip](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.3.1/package.zip) · [版本说明](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/tag/v1.3.1) · [使用与问题反馈](https://github.com/kgwdonkey/FduNav-Plugin-Codex/issues)
+[下载 v1.4.0 安装包 package.zip](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.4.0/package.zip) · [版本说明](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/tag/v1.4.0) · [使用与问题反馈](https://github.com/kgwdonkey/FduNav-Plugin-Codex/issues)
 
-## 安装
+## 安装和更新
 
-- **从 GitHub 安装**。下载上面的 `package.zip`，在 FduNav 中打开「设置 → 插件 → 安装插件 → 从压缩包安装」，选择这个 ZIP，并启用「Codex 连接」。请使用发布页的 `package.zip`，GitHub 自动生成的 Source code 是开发用源码。
-- **已在插件市场安装**。启用插件即可。只有使用 Codex 时，才需要另外下载并解压[同版本安装包](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.3.1/package.zip)来运行助手。
-- **从旧版升级**。先停止旧连接程序，再更新插件和助手。从旧侧栏版本升级后，FduNav 可能要求重新启用插件，因为新版改在「设置 → LLM」显示。
+- **从 GitHub 安装**。下载上面的 `package.zip`，在「设置 → 插件 → 安装插件 → 从压缩包安装」中选择这个 ZIP，启用「Codex 连接」。GitHub 自动生成的 Source code 是开发用源码。
+- **从插件市场安装**。搜索「Codex 连接」，点「安装」并启用。使用 Codex 时还需要下载并单独解压[同版本安装包](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.4.0/package.zip)。
+- **已装旧版**。当前 FduNav 不会自动更新。先退出旧助手，再到市场点「重新安装」，或导入新版 ZIP。v1.4.0 新增「桌面组件与独立窗口」权限，需要重新启用本插件。把新版助手解压到新目录，确认正常后再移除旧目录。已保存的模型、密钥和其他插件保持原状。
+
+## 在整窗主题下打开
+
+使用默认界面时，直接打开「设置 → LLM」。如果整窗主题自行绘制设置页，右击系统托盘里的 FduNav，选择 **桌面组件 → Codex 连接 → 显示**。也可以在原生插件管理的「Codex 连接」卡片打开窗口。无需停用主题，关闭窗口也不会停止已启用的模型。
+
+独立窗口与主窗口共用同一套配置。窗口无法操作时，先在托盘菜单中解锁该组件。要修改自己的 API Key，请点「前往主窗口配置」。若主题没有提供原生设置入口，可用 FduNav 的「管理插件」打开原生界面，再到「LLM」。支持原生设置快捷键的桌面版也可用 Ctrl+,。
 
 ## 选择模型来源
 
@@ -25,27 +31,32 @@
 ## 首次连接 Codex
 
 1. 打开 FduNav 并完成首次设置。打开 Codex 桌面端，用有 Codex 使用权限和可用额度的 ChatGPT 账号登录。
-2. 将 `package.zip` 完整解压到独立文件夹。Windows 双击 **helper.cmd**，macOS 双击 **helper.command**。看到「助手已待命」后保留窗口，可最小化。
-3. 在 FduNav 打开 **设置 → LLM → 使用 Codex → 启动连接**。助手会读取可用模型并配对。无需粘贴地址、输入 API Key 或指定工作区。
+2. 将 `package.zip` 解压到一个固定的独立文件夹。普通版 FduNav 请双击 **helper.cmd**（Windows）或 **helper.command**（macOS）。看到「助手已待命」后保留窗口，可以最小化。若已设置登录待命或宿主支持原生唤醒，可直接进行下一步。
+3. 在设置页或独立窗口点 **使用 Codex → 启动连接**。如果 FduNav 提示绑定助手，请选择你单独解压的 **fdunav-codex-helper.cjs**，不要选择宿主插件目录内的副本。升级后文件内容变更时需重新确认。助手实际就绪后才会读取可用模型并配对。
 4. 确认「模型名称」。新配置优先选择 GPT-6.1 Terra，如果账号未列出它，请手动选择可用模型。只想试用时，若全局 LLM 已打开，可先点「测试连接」。
 5. 确定切换时打开「启用」开关，或点「测试并启用 Codex」。切换会发送一条要求只回复 OK 的消息，使用少量额度。测试通过后才保存并切换全局服务。点「打开聊天」即可回到原生聊天页。
 
-FduNav 插件页本身不能启动本机进程。**只打开 Codex 或导入 ZIP，助手还没有运行。** 助手运行期间，页面按钮可反复启动或关闭连接。重启电脑或退出助手后，需要再次双击助手文件。插件不添加系统启动项。
+### Windows 登录后待命
 
-![设置 → LLM 中的三种选项及 Codex 连接状态，使用模拟数据](https://raw.githubusercontent.com/kgwdonkey/FduNav-Plugin-Codex/v1.3.1/docs/llm-settings.png)
+这是可选功能。安装 [Node.js](https://nodejs.org/) 22 或 24 后，在解压目录的终端执行 `node login.mjs enable`，会为当前用户创建名为 FduNav Codex Helper 的 Windows 启动快捷方式。下次登录后助手在后台等待，**仍需手动点「启动连接」**。待命不会启动模型、占用连接端口或切换全局服务。
+
+用 `node login.mjs status` 查看快捷方式，`node login.mjs disable` 取消登录待命。移动目录或升级后请从新目录再次运行 enable。未设置登录待命且宿主没有唤醒能力时，重启电脑或退出助手后需要重新运行助手。
+
+![设置 → LLM 中的三种选项及 Codex 连接状态，使用模拟数据](https://raw.githubusercontent.com/kgwdonkey/FduNav-Plugin-Codex/v1.4.0/docs/llm-settings.png)
 
 ## 关闭与恢复
 
 - **关闭 Codex** 会停止助手管理的当前连接，并暂停 Codex 状态检查。使用自己的 API 时，该服务会继续工作。如果全局模型正在使用 Codex，插件会同时停用它。再次使用时，点「使用 Codex → 启动连接」。
 - **关闭 LLM** 只控制 FduNav 的全局模型开关。若还想停止本机连接，请同时关闭 Codex 或退出助手。
 - **退出助手** 可在 Windows 双击 `stop-helper.cmd`，也可在助手窗口按 Ctrl+C，或在解压目录运行 `node helper.mjs --stop`。用 `start.cmd` 或 `start.command` 独立启动的连接需在它自己的窗口按 Ctrl+C。
-- **卸载插件** 前，先切回需要的模型服务或关闭全局 LLM，再退出助手。停用或卸载插件不会自动还原旧配置。
+- **卸载插件** 前，如果设置过登录待命，请先执行 `node login.mjs disable`。然后切回需要的模型服务或关闭全局 LLM，再退出助手。停用或卸载插件不会自动还原旧配置。
 
 ## 连接状态
 
 | 页面提示 | 含义与处理 |
 | --- | --- |
 | 等待启动 / 助手未响应 | 先运行同一版本的助手，确认 FduNav 已打开，再点「启动连接」。 |
+| 正在验证模型 / 模型待确认 | 首次打开、唤醒电脑或网络较慢时，助手会在后台核验登录和模型列表。稍等即可，页面会自动复查。 |
 | 已配对 | 已取得本机地址。查看顶部的当前配置，确认是否还需要启用 Codex。 |
 | 已连接 | 当前全局模型指向本机连接，最近检查确认桌面端、CLI 和所选模型可用。实际推理还取决于网络、权限和额度。 |
 | 桌面端已退出 | 未检测到 Codex 主窗口。独立 CLI 可能仍可用，页面会提示。重新打开桌面端后会自动复查。 |
@@ -75,7 +86,7 @@ Codex 面板可见、全局 LLM 已启用且已有配对时，通常每 3 秒检
 
 ## 数据与权限
 
-插件仅声明 `llm` 设置权限。自有 API 的密钥由 FduNav 原版设置管理。助手通过 FduNav 命令行核对本插件的启停请求，只处理自己管理的连接。它不读取登录令牌文件，不接收任意命令或程序路径。
+插件声明 `llm` 设置权限和 `widgets` 桌面组件权限。桌面组件用于提供独立设置窗口。自有 API 的密钥由 FduNav 原版设置管理。助手通过 FduNav 命令行核对本插件的启停请求，只处理自己管理的连接。它不读取登录令牌文件，不接收任意命令或程序路径。
 
 **启用 Codex 后，模型请求会经 Codex 发往 OpenAI。** 内容可能包括聊天历史、个人偏好、邮件、课表、通知、工具结果和获授权插件提供的数据。校园身份认证、实际工具执行和审批仍由 FduNav 处理。每次请求使用独立只读临时会话，连接程序不记录请求和回复正文。
 
@@ -85,6 +96,6 @@ Codex 面板可见、全局 LLM 已启用且已有配对时，通常每 3 秒检
 
 本插件采用 [FduNav 插件 API 1](https://github.com/CPJiNan/FduNav-Desktop/blob/da0a099896dc5b92ed1383811c59a75700052b71/src/shared/plugins.ts)，替换 `settings.llm` 视图。使用 [FduNav 命令行](https://github.com/CPJiNan/FduNav-Desktop/blob/da0a099896dc5b92ed1383811c59a75700052b71/docs/cli.md) 配对，通过 [Codex App Server](https://developers.openai.com/codex/app-server/) 连接模型。部分协议字段仍为实验接口。只适配 FduNav 使用的文本和工具请求，每轮最多返回一个工具请求。
 
-在源码根目录运行 `python build.py` 构建 `package.zip`。已在 Windows 上测试，macOS 的完整流程尚未实机验证。参阅[验证记录](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/TESTING.md)、[功能覆盖](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/COVERAGE.md)和[其他插件接入指南](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/integrations/README.md)。
+开发者请在源码根目录先执行 `npm ci --ignore-scripts` 安装构建工具，再运行 `python build.py` 构建 `package.zip`。已在 Windows 上测试，macOS 的完整流程尚未实机验证。参阅[验证记录](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.4.0/TESTING.md)、[功能覆盖](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.4.0/COVERAGE.md)和[其他插件接入指南](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.4.0/integrations/README.md)。
 
-这是独立开发的第三方插件。原版样式、图标路径和提示词来自 FduNav Desktop，保留 [GNU AGPL v3 许可](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/native/LICENSE)和[来源说明](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.3.1/native/NOTICE.md)。ChatGPT 名称和[服务图标](https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon.6a33781f61.svg)归 OpenAI 所有。
+这是独立开发的第三方插件。原版样式、图标路径和提示词来自 FduNav Desktop，保留 [GNU AGPL v3 许可](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.4.0/native/LICENSE)和[来源说明](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.4.0/native/NOTICE.md)。ChatGPT 名称和[服务图标](https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon.6a33781f61.svg)归 OpenAI 所有。

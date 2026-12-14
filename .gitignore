@@ -1,2 +1,4 @@
 /package.zip
+/node_modules/
+/fdunav-codex-helper.cjs
 __pycache__/

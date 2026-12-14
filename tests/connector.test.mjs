@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { setImmediate as flush } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
 import { connect, id, codexConfigured, effectiveMode, canRestoreApi, changeService } from '../fdunav.mjs'
-import { provider, bridgeKey } from '../profile.mjs'
-import { launchConnector, parseHealth, readHealth, readControl, writeControl, stopConnector } from '../connector.mjs'
+import { provider, bridgeKey, version } from '../profile.mjs'
+import { launchConnector, parseHealth, readHealth, readControl, writeControl, stopConnector, probeHelper, wakeHelper } from '../connector.mjs'
 
 const { launchRequest, launchReply } = provider.storage
 const session = randomUUID()
@@ -65,6 +65,59 @@ test('launcher errors expose no returned URLs, local paths or storage details', 
     await assert.rejects(launchConnector(client,'helper.cmd'),err => pattern.test(err.message) && !err.message.includes(address))
   }
   await assert.rejects(launchConnector({write:async () => {throw Error(address)}},'helper.cmd'),/无法与 FduNav/)
+})
+
+test('waking a process requires a fresh, versioned ping before the page can start pairing', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000000})
+  const requests = []
+  let reply, observed = false
+  const client = {
+    nativeHelper:{async wake() {return {ok:true,status:'started'}}},
+    async write(key,value) {
+      assert.equal(key,'launcher-probe-v1')
+      assert.deepEqual(Object.keys(value).sort(),['action','nonce','time'])
+      assert.equal(value.action,'ping')
+      requests.push(value)
+    },
+    async read(key) {
+      assert.equal(key,'launcher-alive-v1')
+      return reply
+    }
+  }
+  const probe = probeHelper(client)
+  await flush()
+  reply = {status:'ready',version,nonce:requests[0].nonce}
+  t.mock.timers.tick(400)
+  assert.ok(await probe)
+  const work = wakeHelper(client,()=>true,()=>{}).then(() => {observed=true})
+  await flush()
+  assert.notEqual(requests[1].nonce,requests[0].nonce)
+  assert.equal(observed,false)
+  reply = {status:'ready',version:'1.3.1',nonce:requests[1].nonce}
+  t.mock.timers.tick(400)
+  await flush()
+  assert.equal(observed,false)
+  reply.version = version
+  t.mock.timers.tick(400)
+  await work
+  assert.equal(requests.length,2)
+  const timeout = assert.rejects(wakeHelper(client,()=>true,()=>{}),/同版本助手/)
+  await flush()
+  t.mock.timers.tick(16000)
+  await timeout
+  assert.equal(requests.length,3)
+})
+
+test('native helper refusal or an unbound status never starts a fallback or echoes host details',async () => {
+  for (const reply of [
+    ...['cancelled','denied','changed','busy','failed','unsupported'].map(code=>({ok:false,code,error:address})),
+    {ok:true,status:'unbound'},{ok:true,status:'bound'}
+  ]) {
+    let calls = 0
+    const client = {nativeHelper:{async wake() {calls++;return reply}}}
+    await assert.rejects(wakeHelper(client,()=>true,()=>{calls++}),err=>!err.message.includes(address))
+    assert.equal(calls,1)
+  }
 })
 
 test('mode detection requires a matching pairing or verified manual address, not just loopback', () => {
@@ -161,6 +214,13 @@ test('health requires the correct session, desktop process, CLI and model catalo
   assert.equal(state(markers.map(x => x === 'desktop-running' ? 'desktop-offline' : x)),'cli-only')
   assert.equal(state(['fdunav-health-v1','session-'+session,'desktop-offline','cli-offline']),'desktop-offline')
   assert.equal(state(markers.map(x => x === 'cli-ready' ? 'cli-offline' : x)),'cli-offline')
+  for (const cli of ['checking','unknown']) {
+    const ids = ['fdunav-health-v1','session-'+session,'cli-'+cli]
+    assert.equal(state([...ids,'desktop-offline']),'desktop-offline')
+    assert.equal(state([...ids,'desktop-running']),cli === 'checking' ? 'checking' : 'cli-unknown')
+    assert.equal(state([...ids,'desktop-unknown']),cli === 'checking' ? 'checking' : 'cli-unknown')
+    assert.equal(parseHealth([...ids,'desktop-running'],session).models,undefined)
+  }
   for (const drop of ['fdunav-health-v1','cli-ready',...markers.slice(4)]) {
     assert.equal(state(markers.filter(x => x !== drop)),'unknown')
   }
@@ -214,7 +274,7 @@ test('health retries the host model lock once and leaves ordinary errors alone',
   }
 })
 
-test('only the LLM settings handshake is accepted and concurrent model queries use the host serially', async t => {
+test('the settings handshake rejects unrelated surfaces and queries the host serially', async t => {
   const parent = {}
   const { port1, port2 } = new MessageChannel()
   t.after(() => { port1.close(); port2.close() })
@@ -226,6 +286,7 @@ test('only the LLM settings handshake is accepted and concurrent model queries u
         assert.equal(accepted,surface === 'settings.llm')
       }
     },removeEventListener() { accepted = true }})
+  assert.equal(client.nativeHelper,null)
   let active = 0, peak = 0
   port1.onmessage = async ({data}) => {
     if (data.type !== 'request') return
@@ -236,4 +297,40 @@ test('only the LLM settings handshake is accepted and concurrent model queries u
   }
   await Promise.all([client.llm('models'),client.llm('models'),client.llm('models')])
   assert.equal(peak,1)
+})
+
+test('widgets must have the exact owner and id, including when shown after the initial handshake', async t => {
+  const parent = {}
+  const {port1,port2} = new MessageChannel()
+  t.after(() => { port1.close(); port2.close() })
+  const state = {pluginId:id,id:'codex-settings',visible:true,locked:false}
+  let accepted = false
+  const client = await connect({parent,location:{protocol:'fdunav-plugin:',hostname:id},
+    addEventListener(_name,accept) {
+      for (const widget of [undefined, {...state,id:'other'}, {...state,pluginId:'local.theme'}, {...state,locked:1}, state]) {
+        accept({source:parent,data:{type:'fdunav:connect',apiVersion:1,pluginId:id,
+          surface:'widget.codex-settings',state:{widget}},ports:[port2]})
+        assert.equal(accepted,widget === state)
+      }
+    },removeEventListener() {accepted=true}})
+  const calls=[]
+  port1.onmessage = ({data}) => {
+    if (data.type !== 'request') return
+    calls.push([data.method,...data.args])
+    port1.postMessage({type:'result',id:data.id,ok:true})
+  }
+  assert.equal(client.showOriginal,null)
+  await client.navigate('settings.llm')
+  const region = {x:0,y:0,width:740,height:44}
+  await client.widget.drag(region)
+  const status = new Promise(resolve => client.widget.onState(value => {
+    if (value.locked) resolve()
+  }))
+  for (const widget of [{...state,id:'bad',locked:true},{...state,locked:true}]) {
+    port1.postMessage({type:'signal',name:'state',value:{widget}})
+  }
+  await status
+  await assert.rejects(client.widget.close(),/解锁/)
+  await assert.rejects(client.llm('models',{}),/解锁/)
+  assert.deepEqual(calls,[['widgets','navigate',{route:'settings.llm'}],['widgets','setDragRegions',[region]]])
 })

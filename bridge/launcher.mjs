@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
+import { lstatSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rmdir, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -41,7 +42,8 @@ export async function openBridge(start, { workspace, signal, managedByHelper = f
     const folders = await workspaces(home, cwd)
     if (workspace) await folders.choose(workspace === 'auto' ? null : workspace)
     signal?.throwIfAborted()
-    const { api, models } = await start(profile, { home, cwd, workspace: folders.current, signal })
+    const { api, models: initialModels } = await start(profile, { home, cwd, workspace: folders.current, signal })
+    let models = initialModels
     signal?.throwIfAborted()
     const pairing = await localPairing()
     const url = 'http://127.0.0.1:' + port + '/' + pairing + '/v1'
@@ -83,7 +85,14 @@ export async function openBridge(start, { workspace, signal, managedByHelper = f
     const closed = once(server, 'close').then(() => publishing).then(cleanup)
       .finally(() => signal?.removeEventListener('abort', stop))
     return {
-      url, models, folders, session, closed, stop,
+      url, folders, session, closed, stop,
+      get models() { return models },
+      usable() {
+        return server.listening && lstatSync(cwd, { throwIfNoEntry: false })?.isDirectory()
+      },
+      async refresh(signal) {
+        models = await server.refreshModels(signal)
+      },
       async ownsPair(target) {
         await publishing
         return managedByHelper && !!lastPair && isDeepStrictEqual(await target.read(bridgeKey), lastPair)

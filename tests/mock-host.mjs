@@ -27,7 +27,8 @@ switch (op) {
     assert.equal(flat.length, assets.page.length)
     for (const path of assets.page) assert.ok(readFileSync(join(input,path)).length)
     const manifest=JSON.parse(readFileSync(join(input,'plugin.json'), 'utf8'))
-    assert.deepEqual(manifest.permissions,['llm'])
+    assert.deepEqual(manifest.permissions,['llm','widgets'])
+    assert.equal(manifest.widgets[0].id,'codex-settings')
     assert.equal(manifest.id,id)
     state.installed=[{manifest,enabled:state.installed[0]?.enabled ?? false}]
     save('state.json',state)

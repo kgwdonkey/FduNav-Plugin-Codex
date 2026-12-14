@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { installedBinary, downloadCli } from './download.mjs'
 import { createInterface } from 'node:readline/promises'
 import { executable } from './codex.mjs'

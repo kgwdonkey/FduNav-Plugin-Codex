@@ -1,15 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync, unlinkSync, unwatchFile, watchFile, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, uptime } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createCodex } from './bridge/codex.mjs'
-import { desktop } from './bridge/desktop.mjs'
+import { desktop, matchesPage } from './bridge/desktop.mjs'
 import { installedBinary } from './bridge/download.mjs'
 import { openBridge } from './bridge/launcher.mjs'
-import { bridgeKey, id, manifest, provider, version } from './profile.mjs'
+import { powershell } from './bridge/workspace.mjs'
+import { bridgeKey, id, provider, version } from './profile.mjs'
 
 const { launchRequest, launchReply } = provider.storage
+const probeKey = 'launcher-probe-v1', aliveKey = 'launcher-alive-v1'
+const probeTTL = 15000
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const messages = {
   codex: '请确认已安装官方 Codex CLI，能运行 codex login status，并检查网络连接。',
@@ -38,12 +42,32 @@ function lockPath(file) {
   return join(tmpdir(), 'fdunav-codex-helper-' + key + '.pid')
 }
 
-function owner(path) {
+function newerProcess(pid, timestamp) {
+  if (timestamp < Date.now() - uptime() * 1000 - 5000) return true
+  if (process.platform !== 'win32') return false
   try {
-    const data = JSON.parse(readFileSync(path, 'utf8'))
+    const script = '[Console]::Write(([DateTimeOffset](Get-Process -Id ' + pid +
+      ' -ErrorAction Stop).StartTime).ToUnixTimeMilliseconds())'
+    const started = execFileSync(powershell(), ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, encoding: 'utf8', timeout: 3500, stdio: ['ignore', 'pipe', 'ignore'] })
+    return Number(started) > timestamp + 1000
+  } catch { return false }
+}
+
+function owner(path, verify = false) {
+  try {
+    const stat = lstatSync(path)
+    if (!stat.isFile() || stat.size > 1024) throw Error('助手运行记录无效。')
+    let data
+    try { data = JSON.parse(readFileSync(path, 'utf8')) }
+    catch (error) {
+      if (error instanceof SyntaxError && Date.now() - stat.mtimeMs > 5000) return
+      throw error
+    }
     const pid = data?.pid ?? data
     if (!Number.isSafeInteger(pid) || pid <= 0) throw Error('助手运行记录无效。')
     process.kill(pid, 0)
+    if (verify && newerProcess(pid, stat.mtimeMs)) return
     return data
   } catch (error) {
     if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error
@@ -51,7 +75,7 @@ function owner(path) {
 }
 
 async function requestStop(path) {
-  const current = owner(path)
+  const current = owner(path, true)
   if (!current) return console.log('此 FduNav 的 Codex 助手未运行。')
   if (!uuid.test(current.token)) throw Error('请在原助手窗口按 Ctrl+C 退出。')
   const marker = path + '.' + current.token + '.stop'
@@ -72,7 +96,7 @@ function lock(path, stop) {
     claim()
   } catch (error) {
     if (error.code !== 'EEXIST') throw error
-    if (owner(path)) return
+    if (owner(path, true)) return
     unlinkSync(path)
     claim()
   }
@@ -92,37 +116,34 @@ function hint(file) {
   } catch {}
 }
 
-function valid(request, ttl) {
-  const start = request?.action === 'start'
-  const stop = request?.action === 'stop' && typeof request.session === 'string' && uuid.test(request.session)
-  return (start || stop) && typeof request.nonce === 'string' && uuid.test(request.nonce) &&
-    Object.keys(request).length === (start ? 3 : 4) && Number.isSafeInteger(request.time) &&
+function valid(request, ttl, key = launchRequest) {
+  const stop = key === launchRequest && request?.action === 'stop' &&
+    typeof request.session === 'string' && uuid.test(request.session)
+  const expected = key === probeKey ? 'ping' : 'start'
+  return (request?.action === expected || stop) && typeof request.nonce === 'string' && uuid.test(request.nonce) &&
+    Object.keys(request).length === (stop ? 4 : 3) && Number.isSafeInteger(request.time) &&
     request.time <= Date.now() && Date.now() - request.time < ttl
 }
 
-async function confirmed(client, request, ttl) {
+async function confirmed(client, request, ttl, key = launchRequest) {
   const state = await client.plugins('get')
   const plugin = state?.installed?.find(item => item.manifest?.id === id)
-  if (state?.safeMode !== false || plugin?.enabled !== true || plugin.manifest.version !== version ||
-      plugin.manifest.apiVersion !== manifest.apiVersion ||
-      plugin.manifest.views?.['settings.llm'] !== manifest.views['settings.llm'] ||
-      !plugin.manifest.permissions?.includes('llm')) return false
-  const current = await client.read(launchRequest)
-  return valid(current, ttl) && current.nonce === request.nonce && current.time === request.time &&
+  if (state?.safeMode !== false || plugin?.enabled !== true ||
+      !matchesPage(plugin.manifest, { allowPrevious: key === launchRequest })) return false
+  const current = await client.read(key)
+  return valid(current, ttl, key) && current.nonce === request.nonce && current.time === request.time &&
     current.action === request.action && current.session === request.session
 }
 
 async function existingCodex(profile, { home, cwd, workspace, signal }) {
-  const local = installedBinary(home)
-  if (!process.env.FDUNAV_CODEX_BIN && existsSync(local)) process.env.FDUNAV_CODEX_BIN = local
-  const api = createCodex(cwd, undefined, workspace)
+  const api = createCodex(cwd, undefined, workspace, installedBinary(home))
   const models = await api.models(AbortSignal.any([signal, AbortSignal.timeout(25000)]))
   if (!profile.recognize(models) || !profile.choices(models).length) throw Error('没有可用模型。')
   return { api, models }
 }
 
 function failure(error) {
-  if (error.code === 'EADDRINUSE') return 'port'
+  if (error.code === 'EADDRINUSE' || error.code === 'EACCES' && error.syscall === 'listen') return 'port'
   if (error.name === 'TimeoutError') return 'timeout'
   if ([401, 403].includes(error.status)) return 'login'
   if ([502, 503].includes(error.status)) return 'codex'
@@ -131,9 +152,9 @@ function failure(error) {
 
 async function waitForRequests(file, signal) {
   const initial = hint(file)
-  const seen = new Set([initial?.[launchRequest]?.nonce, initial?.[launchReply]?.nonce])
+  const seen = new Set([initial?.[launchRequest]?.nonce, initial?.[launchReply]?.nonce, initial?.[aliveKey]?.nonce])
   let since = Date.now()
-  let client, pending, active
+  let client, pending, active, refreshing
   let accepting = Promise.resolve(), launching = Promise.resolve()
   const warn = () => {
     if (!signal.aborted) console.error('无法连接 FduNav。请检查桌面版、插件状态和安装路径后重试。')
@@ -143,9 +164,26 @@ async function waitForRequests(file, signal) {
   async function serve() {
     if (!pending || signal.aborted) return
     let candidate, error
-    if (!active) {
-      try { candidate = await openBridge(existingCodex, { signal, managedByHelper: true }) }
-      catch (cause) { error = failure(cause) }
+    try {
+      if (active && !active.usable()) {
+        active.stop()
+        await active.closed
+        active = null
+      }
+      if (active) {
+        refreshing = new AbortController()
+        await active.refresh(AbortSignal.any([signal, refreshing.signal]))
+      } else {
+        candidate = await openBridge(existingCodex, { signal, managedByHelper: true })
+      }
+    } catch (cause) {
+      if (refreshing?.signal.aborted) {
+        pending = null
+        return
+      }
+      error = failure(cause)
+    } finally {
+      refreshing = null
     }
     const request = pending
     pending = null
@@ -189,17 +227,33 @@ async function waitForRequests(file, signal) {
     } catch { if (!signal.aborted) await reject('host') }
   }
 
-  function changed() {
-    const request = hint(file)?.[launchRequest]
-    if (!valid(request, 10000) || request.time <= since || seen.has(request.nonce)) return
+  function enqueue(request, key) {
+    const probe = key === probeKey
+    const ttl = probe ? probeTTL : 10000
+    const fresh = () => valid(request, ttl, key) && (probe || request.time > since)
+    if (!fresh() || seen.has(request.nonce)) return
     seen.add(request.nonce)
     accepting = accepting.then(async () => {
-      if (signal.aborted || request.time <= since || !valid(request, 10000)) return
-      client ??= desktop({ signal, timeout: 3500, requireRunning: true })
-      if (!client) return warn()
+      if (signal.aborted || !fresh()) return
+      // The first CLI call after login can be cold. A probe still expires after 15 s.
+      const timeout = probe ? Math.min(10000, request.time + ttl - Date.now()) : 5500
+      if (timeout <= 0) return
+      const target = desktop({ signal, timeout, requireRunning: true })
+      if (!target) return warn()
+      if (probe) {
+        if (await confirmed(target, request, ttl, key)) {
+          await target.write(aliveKey, { nonce: request.nonce, status: 'ready', version })
+        }
+        return
+      }
+      if (request.action === 'stop' && refreshing && active?.session === request.session) {
+        if (!await confirmed(target, request, ttl)) return
+        refreshing?.abort()
+      }
       // Finish earlier pairing writes before accepting a stop for the live session.
       if (request.action === 'stop' && (active || !pending)) await launching
-      if (!await confirmed(client, request, 10000)) return
+      if (!await confirmed(target, request, ttl)) return
+      client = target
       if (request.action === 'stop') return stopConnection(request)
       await client.write(launchReply, { nonce: request.nonce, status: 'starting' })
       if (!valid(request, 10000)) {
@@ -211,7 +265,14 @@ async function waitForRequests(file, signal) {
     }).catch(warn)
   }
 
+  function changed() {
+    const data = hint(file)
+    enqueue(data?.[probeKey], probeKey)
+    enqueue(data?.[launchRequest], launchRequest)
+  }
+
   watchFile(file, { interval: 500 }, changed)
+  changed()
   console.log('Codex 助手已待命。请在 FduNav 的「设置 → LLM」中启动连接。按 Ctrl+C 退出。')
   await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
   unwatchFile(file, changed)

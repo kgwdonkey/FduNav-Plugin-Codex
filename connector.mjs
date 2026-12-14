@@ -1,5 +1,5 @@
 import { draft } from './fdunav.mjs'
-import { provider, bridgeKey, localAddress } from './profile.mjs'
+import { provider, bridgeKey, localAddress, version } from './profile.mjs'
 
 const errors = {
   codex: '找不到可用的 Codex CLI，请查看本机助手窗口。',
@@ -38,6 +38,42 @@ async function storage(task, deadline) {
   } catch {
     throw Error(errors.host)
   } finally { clearTimeout(timer) }
+}
+
+export async function probeHelper(client, valid = () => true) {
+  const nonce = crypto.randomUUID(), time = Date.now(), deadline = time + 15000
+  if (!valid()) return false
+  await storage(client.write('launcher-probe-v1',{action:'ping',nonce,time}),deadline)
+  while (valid() && Date.now() < deadline) {
+    const reply = await storage(client.read('launcher-alive-v1'),deadline)
+    if (reply?.nonce === nonce && reply.status === 'ready' && reply.version === version) {
+      return valid() && Date.now() < deadline
+    }
+    await delay(400)
+  }
+  return false
+}
+
+const wakeErrors = {
+  cancelled: '已取消唤醒助手。',
+  denied: '未获得唤醒助手的授权。',
+  changed: '助手文件已变化，请核对文件并重新授权。',
+  busy: '助手正在处理其他操作，请稍后重试。',
+  failed: 'FduNav 未能唤醒助手，请检查助手文件。',
+  unsupported: '当前 FduNav 不支持唤醒助手。'
+}
+
+export async function wakeHelper(client, valid, waiting) {
+  let reply
+  try { reply = await client.nativeHelper.wake() }
+  catch { throw Error(wakeErrors.failed) }
+  if (reply?.ok !== true || !['running','started'].includes(reply.status)) {
+    throw Error(Object.hasOwn(wakeErrors,reply?.code) ? wakeErrors[reply.code] : wakeErrors.failed)
+  }
+  waiting()
+  if (!await probeHelper(client,valid)) {
+    throw Error('尚未收到同版本助手的应答，请核对助手版本和状态后重试。')
+  }
 }
 
 export async function launchConnector(client, helper, onStarting = () => {}) {
@@ -105,6 +141,10 @@ export function parseHealth(ids, expectedSession) {
   if (!validSession(session) || (expectedSession && expectedSession !== session)) return {state:'mismatch'}
   const desktop = marker('desktop-')
   const cli = marker('cli-')
+  if (cli === 'checking' || cli === 'unknown') {
+    const state = desktop === 'offline' ? 'desktop-offline' : cli === 'checking' ? 'checking' : 'cli-unknown'
+    return {state,desktop,cli,session}
+  }
   if (desktop === 'offline' && cli === 'offline') return {state:'desktop-offline'}
   if (cli === 'offline') return {state:'cli-offline'}
   const raw = ids.filter(id => id.startsWith('model-')).map(id => id.slice(6))

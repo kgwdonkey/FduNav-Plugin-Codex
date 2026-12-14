@@ -1,17 +1,31 @@
-import { id, manifest, provider, localAddress, validModel } from './profile.mjs'
+import { id, manifest, provider, localAddress, validModel, widgetId } from './profile.mjs'
 export { id, version, bridgeKey, folderKey, initialModel, modelLabel, localAddress } from './profile.mjs'
+
+function widgetState(state) {
+  return state?.pluginId === id && state.id === widgetId &&
+    typeof state.visible === 'boolean' && typeof state.locked === 'boolean'
+}
 
 export function connect(host = window) {
   return new Promise(resolve => {
     function accept(event) {
       const message = event.data
+      const widget = message?.surface === 'widget.' + widgetId
+      let state = message?.state?.widget
       if (host.parent === host || event.source !== host.parent || message?.type !== 'fdunav:connect' ||
           message.apiVersion !== manifest.apiVersion || message.pluginId !== id ||
-          message.surface !== 'settings.llm' ||
-          host.location.protocol !== 'fdunav-plugin:' || host.location.hostname !== id || !event.ports[0]) return
+          (widget ? !widgetState(state) : message.surface !== 'settings.llm' || state != null) ||
+          host.location.protocol !== 'fdunav-plugin:' || host.location.hostname !== id || !event.ports?.[0]) return
       host.removeEventListener('message', accept)
       const port = event.ports[0]
       let next = 0, closed = false
+      let onState
+      function update(value) {
+        if (!widget || !widgetState(value)) return
+        const changed = value.visible !== state.visible || value.locked !== state.locked
+        state = value
+        if (changed) onState?.(state)
+      }
       const pending = new Map()
       function finish(key, ok, value) {
         const task = pending.get(key)
@@ -27,15 +41,19 @@ export function connect(host = window) {
       }
       port.onmessage = ({ data }) => {
         if (data?.type === 'result') finish(data.id, data.ok === true, data.value)
+        if (data?.type === 'signal' && data.name === 'state') update(data.value?.widget)
       }
       port.onmessageerror = close
       port.addEventListener('close', close)
       port.start()
-      function request(method, args) {
+      function request(method, args, timeout = 100000) {
         if (closed) return Promise.reject(Error('连接已关闭，请重新打开 LLM 设置。'))
+        if (widget && (state.locked || !state.visible) && !(method === 'widgets' && args[0] === 'getState')) {
+          return Promise.reject(Error('请先显示并解锁 Codex 窗口。'))
+        }
         return new Promise((resolve, reject) => {
           const id = ++next
-          const timer = setTimeout(() => finish(id, false, 'FduNav 请求超时，请重试。'), 100000)
+          const timer = setTimeout(() => finish(id, false, 'FduNav 请求超时，请重试。'), timeout)
           pending.set(id, { resolve, reject, timer })
           try { port.postMessage({ type: 'request', id, method, args }) }
           catch { finish(id, false, '无法与 FduNav 通信。') }
@@ -47,18 +65,56 @@ export function connect(host = window) {
         if (!result?.ok) throw new Error(result?.error || '无法访问 LLM 设置。')
         return result.data
       }
+      const locks = host.navigator?.locks
+      const editLock = id + ':settings'
+      const widgetCall = (action,input) => request('widgets',[action,input],3000)
+      const settings = message.capabilities?.settings === true
+      const helper = message.capabilities?.nativeHelper === true
       port.postMessage({ type: 'signal', name: 'ready' })
       resolve({
+        nativeHelper: helper ? {
+          status: () => request('nativeHelper',['status'],3000),
+          wake: () => request('nativeHelper',['wake'])
+        } : null,
+        widget: widget ? {
+          onState(listener) {
+            onState = listener
+            listener(state)
+            if (!state.visible) {
+              const initial = state
+              void widgetCall('getState',{id:widgetId}).then(value => {
+                if (state === initial) update(value)
+              }).catch(() => {})
+            }
+          },
+          drag: region => widgetCall('setDragRegions',[region]),
+          close: () => widgetCall('close',{id:widgetId})
+        } : null,
+        exclusive(work) {
+          if (!locks) return work()
+          return locks.request(editLock,{ifAvailable:true},lock => {
+            if (!lock) throw Error('另一窗口正在操作 Codex 设置，请稍后再试。')
+            return work()
+          })
+        },
+        async editing() {
+          return !!locks && (await locks.query()).held.some(lock => lock.name === editLock)
+        },
         async llm(method, ...args) {
           if (method !== 'models') return call(method,args)
-          const task = models.then(() => call(method,args))
+          const run = () => call(method,args)
+          const task = models.then(() => locks ? locks.request(id + ':models',run) : run())
           models = task.catch(() => {})
           return task
         },
         read(key) { return request('storage', ['get', key]) },
         write(key, value) { return request('storage', ['set', { key, value }]) },
-        navigate(route) { return request('navigate', [route]) },
-        showOriginal: 'onclose' in port ? () => { close(); port.close() } : null
+        navigate(route) {
+          if (settings && route === 'settings.llm') return request('settings',['open',route])
+          return widget ? widgetCall('navigate',{route}) : request('navigate', [route])
+        },
+        showOriginal: widget ? null : settings ? () => request('settings',['showOriginal']) :
+          'onclose' in port ? () => { close(); port.close() } : null
       })
     }
     host.addEventListener('message', accept)

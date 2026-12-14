@@ -12,6 +12,18 @@
   <script type="module" src="./page.mjs"></script>
 </head>
 <body>
+<header id="widget-titlebar" hidden>
+  <div id="widget-drag">
+    <img src="./mark.svg" width="22" height="22" alt="">
+    <span>Codex 连接</span>
+  </div>
+  <button type="button" id="widget-close" class="icon-button" aria-label="关闭窗口" title="关闭窗口">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+      <path d="M6 6L18 18M18 6L6 18" />
+    </svg>
+  </button>
+</header>
+<p id="widget-status" role="status" hidden></p>
 <main aria-labelledby="mode-heading">
   <div class="llm-settings">
     <section class="mode-picker" aria-labelledby="mode-heading">

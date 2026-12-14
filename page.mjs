@@ -1,7 +1,7 @@
 import { connect, draft, mergeEdits, activate, apply, codexConfigured, effectiveMode, canRestoreApi, changeService } from './fdunav.mjs'
 import { provider, manifest, bridgeKey, folderKey, localAddress } from './profile.mjs'
 import { disclosure, icon, makeEditor } from './form.mjs'
-import { launchConnector, stopConnector, readHealth, readControl, writeControl } from './connector.mjs'
+import { launchConnector, stopConnector, readHealth, readControl, writeControl, probeHelper, wakeHelper } from './connector.mjs'
 
 const el = id => document.getElementById(id)
 const addressField = el('llm-base-url')
@@ -38,7 +38,8 @@ el('llm-api-key').placeholder = provider.authLabel + '，无需填写'
 let discard = '', launchNote = '', launchError = false
 let client, settings, pair, busy = '', edited = false, manual = false, conflict = false
 let health, expiry, checking = false, repeat = false, revision = 0, nextCheck = 0, retries = 0
-let closing = false
+let closing = false, widgetActive = true, controlDirty = false
+let probeId = 0, helperReady = 0, binding = ''
 const modes = ['api','codex','off']
 let preview = '', observed, paused = false, verified = '', preferPair = false
 let notice = '', noticeError = false
@@ -66,7 +67,12 @@ function connectionStatus() {
   if (launchError) return ['启动未完成']
   if (conflict) return ['设置已变化','其他页面已更改 LLM 连接。请先保留未保存的内容，再刷新。']
   if (paused && !manual) return ['已关闭','已停止检测 Codex。点击「启动连接」或粘贴本机地址可重新使用。']
-  if (!localAddress(address())) return ['等待启动','首次使用请解压插件包，双击 ' + helper + ' 并保持助手运行。也可双击 ' + launcher + ' 直接启动。']
+  if (!localAddress(address())) {
+    if (client.nativeHelper) return ['等待启动',helperIsReady() ? '助手已待命，点击「启动连接」完成配对。' :
+      binding === 'unbound' ? '点击「启动连接」后，选择你单独解压的 fdunav-codex-helper.cjs 并授权。不要选择宿主插件目录里的副本。' :
+      '点击「启动连接」可唤醒本机助手并配对。']
+    return ['等待启动','首次使用请解压插件包，双击 ' + helper + ' 并保持助手运行。也可双击 ' + launcher + ' 直接启动。']
+  }
   if (!settings.enabled) return [
     settings.baseUrl === address() ? '已关闭' : managed() ? '已配对' : '待验证',
     '全局 LLM 已关闭。点击「启用」会测试模型并切换连接。'
@@ -75,7 +81,11 @@ function connectionStatus() {
   switch (health?.state) {
     case 'mismatch': return ['配对已失效','本机服务已更换会话，请重新启动连接。']
     case 'offline': return ['连接已断开','请确认本机连接程序正在运行，或点击「启动连接」。']
-    case 'desktop-offline': return ['桌面端已退出','当前没有可用的 CLI。请重新打开 Codex，页面会自动复查。']
+    case 'desktop-offline': return ['桌面端已退出',health.cli === 'checking' ? '正在验证独立 CLI 和模型列表。' :
+      health.cli === 'unknown' ? '独立 CLI 状态待确认，页面会自动复查。' : '当前没有可用的 CLI。请重新打开 Codex，页面会自动复查。']
+    case 'checking': return ['正在验证模型',health.desktop === 'running' ?
+      'Codex 桌面端正在运行，正在读取模型列表。' : '桌面端状态待确认，正在读取模型列表。']
+    case 'cli-unknown': return ['模型待确认','正在等待 Codex CLI 返回模型列表，页面会自动复查。']
     case 'unknown': return ['无法确认连接','请检查 Codex 登录状态，稍后刷新。']
     case 'cli-offline': return ['CLI 不可用','请检查 Codex CLI 和 ChatGPT 登录，稍后刷新。']
   }
@@ -158,7 +168,8 @@ function renderModes(warning) {
   el('api-model').textContent = saved || '尚未配置'
   el('api-key-state').textContent = current.hasApiKey ? '已保存' : '未保存'
   el('configure-api').disabled = !!busy || !client
-  el('configure-api').textContent = discard === 'original' && !client.showOriginal ? '前往插件管理' : '打开原版设置'
+  el('configure-api').textContent = client.widget ? '前往主窗口配置' :
+    discard === 'original' && !client.showOriginal ? '前往插件管理' : '打开原版设置'
   el('restore-api').hidden = !canRestoreApi(current,pair,verified)
   el('restore-api').disabled = !!busy
   el('off-heading').textContent = current.enabled ? '关闭全局 LLM' : '全局 LLM 已关闭'
@@ -181,16 +192,25 @@ function render() {
   el('state').dataset.online = String(ready)
   const info = el('connection-note')
   const fallback = discard === 'original' && !client?.showOriginal
-  const settingsLabel = fallback ? '打开插件管理' : '原版 LLM 设置'
+  const settingsLabel = client?.widget ? '主窗口 LLM 设置' : fallback ? '打开插件管理' : '原版 LLM 设置'
   el('settings').textContent = settingsLabel
-  const leave = discard === 'original' ? settingsLabel : discard === 'refresh' ? '刷新连接' : el(discard)?.textContent
+  const leave = discard === 'original' ? settingsLabel : discard === 'refresh' ? '刷新连接' :
+    discard === 'widget-close' ? '关闭窗口' : el(discard)?.textContent
   let warning = discard && edited ? '当前有未保存的修改。再次点击「' + leave + '」将放弃修改。' : ''
   if (fallback) warning += '当前版本不支持直接切换。请在插件管理中暂时停用「Codex 连接」，再打开设置 → LLM。'
+  if (client?.widget) {
+    const status = el('widget-status')
+    status.textContent = !widgetActive ? '窗口已隐藏或锁定，请从托盘的「桌面组件」显示并解锁。' :
+      discard === 'widget-close' ? warning : ''
+    status.hidden = !status.textContent
+    el('widget-close').disabled = !!busy || !widgetActive
+    if (discard === 'widget-close') warning = ''
+  }
   renderModes(warning)
   info.textContent = warning || launchNote || note || ''
   info.hidden = !info.textContent
   info.setAttribute('role',launchError && !discard ? 'alert' : 'status')
-  const running = health?.state !== 'legacy' && health?.models && Date.now() < health.until
+  const running = health?.state !== 'legacy' && (health?.models || health?.cli === 'checking') && Date.now() < health.until
   el('start').disabled = !!busy || !client || !settings || !!running
   el('start').textContent = busy === 'start' ? '启动中…' : running ? '已启动' : '启动连接'
   el('stop-codex').hidden = paused || !(pair || effective() === 'codex' || health?.models)
@@ -225,7 +245,7 @@ function render() {
 }
 
 async function run(action, work) {
-  if (busy || closing) return
+  if (busy || closing || !widgetActive) return
   revision++
   discard = launchNote = ''
   notice = ''
@@ -235,9 +255,13 @@ async function run(action, work) {
   busy = action
   message()
   render()
-  try { await work() }
+  try {
+    if (action === 'navigate' || action === 'refresh' || action === 'close') await work()
+    else await client.exclusive(work)
+  }
   catch (error) {
-    if (['restore-api','disable-llm','stop-codex'].includes(action) || !settings) {
+    if (['restore-api','disable-llm','stop-codex','navigate','close'].includes(action) || !settings ||
+        error.message?.includes('另一窗口')) {
       notice = error.message || '操作失败，请刷新后重试。'
       noticeError = true
       return
@@ -256,7 +280,8 @@ async function run(action, work) {
   } finally {
     busy = ''
     render()
-    if (action !== 'navigate' && !launchError) void observe(true)
+    if (action === 'refresh') void checkHelper()
+    if (action !== 'navigate' && action !== 'close' && !launchError) void observe(true)
   }
 }
 
@@ -294,17 +319,47 @@ function refresh() {
     const next = await client.llm('get')
     const control = await readControl(client,next.baseUrl)
     paused = control.paused
+    controlDirty = false
     verified = control.verified
     adopt(next,provider.parsePair(await client.read(bridgeKey)),true)
   })
 }
 
 async function persistControl() {
-  try { await writeControl(client,paused,verified) }
+  try {
+    await writeControl(client,paused,verified)
+    controlDirty = false
+  }
   catch {
+    controlDirty = true
     notice = '无法保存本机连接偏好。重新进入此页后请核对状态。'
     noticeError = true
   }
+}
+
+function helperIsReady() {
+  const age = Date.now() - helperReady
+  return helperReady > 0 && age >= 0 && age < 15000
+}
+
+async function checkHelper() {
+  const token = ++probeId
+  const valid = () => token === probeId && !paused && !closing && widgetActive && !document.hidden && panel() === 'codex'
+  if (!client.nativeHelper || !valid() || helperIsReady()) return
+  helperReady = 0
+  try {
+    if (await client.editing() || !valid()) return
+    void client.nativeHelper.status().then(reply => {
+      if (valid() && reply?.ok === true) {
+        binding = reply.status
+        render()
+      }
+    }).catch(() => {})
+    if (await probeHelper(client,valid) && valid()) {
+      helperReady = Date.now()
+      render()
+    }
+  } catch {}
 }
 
 for (const mode of modes) {
@@ -316,6 +371,7 @@ for (const mode of modes) {
     launchError = noticeError = clear.checked = false
     resetHealth()
     render()
+    void checkHelper()
     if (mode === 'codex') void observe(true)
   }
 }
@@ -337,6 +393,8 @@ function changeMode(action, control = action) {
       return
     }
     paused = true
+    helperReady = 0
+    probeId++
     await persistControl()
     const message = effective() === 'api' ? '已停止检测 Codex，原 API 配置仍在使用。' : '已停止检测 Codex，全局 LLM 已关闭。'
     try {
@@ -352,6 +410,17 @@ for (const action of ['restore-api','disable-llm','stop-codex']) {
 }
 
 el('start').onclick = () => run('start',async () => {
+  probeId++
+  const ready = helperIsReady()
+  helperReady = 0
+  if (client.nativeHelper && !ready) {
+    launchNote = '正在通过 FduNav 唤醒助手…'
+    render()
+    await wakeHelper(client,() => !closing && widgetActive && busy === 'start',() => {
+      launchNote = '正在等待助手确认就绪…'
+      render()
+    })
+  }
   launchNote = '正在联系本机助手…'
   render()
   const nextPair = await launchConnector(client,helper,() => {
@@ -429,6 +498,10 @@ function mayLeave(action) {
   return false
 }
 el('configure-api').onclick = el('settings').onclick = () => {
+  if (client.widget) return run('navigate',async () => {
+    await client.navigate('settings.llm')
+    notice = '请在主窗口切换到「原版 LLM 设置」编辑 API 配置。若主题接管设置页，请使用主题中的 LLM 设置。'
+  })
   if (!client.showOriginal) {
     if (discard === 'original') return run('navigate',()=>client.navigate('settings.plugins'))
     discard = 'original'
@@ -436,11 +509,13 @@ el('configure-api').onclick = el('settings').onclick = () => {
     return
   }
   if (!mayLeave('original')) return
-  closing = true
-  revision++
-  clearInterval(watcher)
-  clearTimeout(expiry)
-  client.showOriginal()
+  return run('navigate',async () => {
+    await client.showOriginal()
+    closing = true
+    revision++
+    clearInterval(watcher)
+    clearTimeout(expiry)
+  })
 }
 el('chat').onclick = () => {
   if (connectionStatus()[2]) void run('navigate',()=>client.navigate(provider.navigation.chat))
@@ -488,11 +563,11 @@ function resetHealth() {
 function displayHealth(result, started) {
   clearTimeout(expiry)
   const now = Date.now()
-  if (result.models && result.state !== 'legacy' && (now < started || now - started >= 6000)) {
-    result = {state:'unknown'}
+  if ((result.models || result.cli) && result.state !== 'legacy' && (now < started || now - started >= 6000)) {
+    result = {state:'busy'}
   }
   health = result
-  if (result.models) {
+  if (result.models || result.cli) {
     retries = 0
     nextCheck = result.state === 'legacy' ? now + 30000 : 0
     result.until = result.state === 'legacy' ? nextCheck : started + 6000
@@ -501,43 +576,53 @@ function displayHealth(result, started) {
       if (el('message').dataset.transient === 'true') message()
       render()
     },result.until - now)
+  } else if (['desktop-offline','cli-offline','busy'].includes(result.state)) {
+    nextCheck = retries = 0
+  } else {
+    nextCheck = now + Math.min(60000,8000 * 2 ** retries)
+    retries = Math.min(3,retries + 1)
+  }
+  if (result.models) {
     const current = [...modelField.options].slice(1)
     if (current.length !== result.models.length || current.some((item,i) => item.disabled || item.value !== result.models[i])) {
       setModels(result.models,edited ? modelField.value : '',edited)
     }
-  } else {
-    if (el('message').dataset.transient === 'true') message()
-    if (result.state === 'desktop-offline' || result.state === 'busy') {
-      nextCheck = retries = 0
-    } else {
-      nextCheck = now + Math.min(60000,8000 * 2 ** retries)
-      retries = Math.min(3,retries + 1)
-    }
-  }
+  } else if (el('message').dataset.transient === 'true') message()
   render()
 }
 
 async function observe(force = false) {
-  if (!client || !settings || busy || closing || document.hidden) return
+  if (!client || !settings || busy || closing || document.hidden || !widgetActive) return
   if (checking) {
     repeat ||= force
     return
   }
   const current = revision
   checking = true
-  const valid = () => current === revision && !document.hidden && !closing
+  const valid = () => current === revision && !document.hidden && !closing && widgetActive
   try {
+    if (await client.editing() || !valid()) return
     const [next,info] = await Promise.all([client.llm('get'),client.read(bridgeKey)])
+    const control = await readControl(client,next.baseUrl)
     if (!valid()) return
     const incoming = provider.parsePair(info)
-    const changed = incoming?.session !== pair?.session || incoming?.address !== pair?.address
-    if (changed || !sameConnection(next) || conflict) {
+    const changed = incoming?.session !== pair?.session || incoming?.address !== pair?.address ||
+      incoming?.managedByHelper !== pair?.managedByHelper || (!controlDirty && paused !== control.paused)
+    if (!controlDirty) {
+      paused = control.paused
+      if (control.verified || verified !== next.baseUrl) verified = control.verified
+    }
+    if (changed || !sameConnection(next) || conflict ||
+        (!edited && !manual && !clear.checked && JSON.stringify(next) !== JSON.stringify(settings))) {
       resetHealth()
       if (changed) {
         launchNote = ''
         launchError = false
       }
       adopt(next,incoming)
+      render()
+    } else if (incoming && JSON.stringify(incoming.workspace) !== JSON.stringify(pair?.workspace)) {
+      pair.workspace = incoming.workspace
       render()
     }
     if (panel() !== 'codex' || paused || !next.enabled || conflict || launchError || !localAddress(address()) ||
@@ -574,4 +659,31 @@ document.addEventListener('visibilitychange',resume)
 window.addEventListener('pageshow',resume)
 window.addEventListener('focus',resume)
 if (window.parent === window) message('请在 FduNav 中打开插件。',true)
-else connect().then(host=>{ client = host; return refresh() })
+else connect().then(host => {
+  client = host
+  if (!host.widget) return refresh()
+  document.body.classList.add('widget')
+  el('widget-titlebar').hidden = false
+  const main = document.querySelector('main')
+  const title = el('widget-drag')
+  function drag() {
+    if (!widgetActive || closing) return
+    const {x,y,width,height} = title.getBoundingClientRect()
+    if (width && height) void host.widget.drag({x,y,width,height}).catch(() => {})
+  }
+  el('widget-close').onclick = () => {
+    if (mayLeave('widget-close')) void run('close',host.widget.close)
+  }
+  host.widget.onState(state => {
+    widgetActive = state.visible && !state.locked
+    main.inert = !widgetActive
+    revision++
+    resetHealth()
+    render()
+    if (!widgetActive) return
+    drag()
+    if (!settings) void refresh()
+    else void observe(true)
+  })
+  new ResizeObserver(drag).observe(title)
+})

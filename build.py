@@ -1,9 +1,11 @@
 """Build the installable release from an explicit list of runtime files."""
 from pathlib import Path, PurePosixPath
 import json
+import subprocess
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 root = Path(__file__).resolve().parent
+subprocess.run(['node', 'tools/build-helper.mjs'], cwd=root, check=True)
 assets = json.loads((root / 'files.json').read_text(encoding='utf-8'))
 files = assets['page'] + assets['launcher']
 assert len(set(files)) == len(files)
@@ -12,6 +14,9 @@ for name in files:
     assert not part.is_absolute() and '..' not in part.parts and (root / part).resolve().is_relative_to(root)
 manifest = json.loads((root/'plugin.json').read_text(encoding='utf-8'))
 assert not manifest.get('pages') and manifest['views'] == {'settings.llm': 'index.html'}
+assert {widget['id'] for widget in manifest['widgets']} == {'codex-settings'}
+assert all(widget['entry'] in assets['page'] for widget in manifest['widgets'])
+assert set(manifest['permissions']) == {'llm', 'widgets'}
 assert all(entry in assets['page'] for entry in manifest['views'].values())
 assert json.loads((root/'runtime.json').read_text(encoding='utf-8'))['mark'] in assets['page']
 with ZipFile(root / 'package.zip', 'w') as archive:
