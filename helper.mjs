@@ -238,7 +238,8 @@ async function waitForRequests(file, signal) {
       // The first CLI call after login can be cold. A probe still expires after 15 s.
       const timeout = probe ? Math.min(10000, request.time + ttl - Date.now()) : 5500
       if (timeout <= 0) return
-      const target = desktop({ signal, timeout, requireRunning: true })
+      const pinned = process.versions.electron && process.env.FDUNAV_INSTALL_DIR && client
+      const target = pinned || desktop({ signal, timeout, requireRunning: true })
       if (!target) return warn()
       if (probe) {
         if (await confirmed(target, request, ttl, key)) {

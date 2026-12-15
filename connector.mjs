@@ -114,7 +114,8 @@ export async function stopConnector(client, pair) {
   if (pair?.managedByHelper !== true || !validSession(pair.session)) throw Error(unmanaged)
   const { launchRequest, launchReply } = provider.storage
   const nonce = crypto.randomUUID(), time = Date.now(), session = pair.session
-  const deadline = time + 10000
+  // The helper verifies freshness within 10 s. Releasing the listener and clearing the pair can take longer.
+  const deadline = time + 20000
   await storage(client.write(launchRequest,{action:'stop',nonce,time,session}),deadline)
   while (Date.now() < deadline) {
     const reply = await storage(client.read(launchReply),deadline)

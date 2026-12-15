@@ -211,9 +211,15 @@ test('only a helper-managed, session-bound bridge can be stopped', async t => {
   reply = {status:'error',error:'unmanaged'}
   await assert.rejects(stopConnector(client,helper),/手动停止/)
   reply = {nonce:randomUUID()}
+  const delayed = stopConnector(client,helper)
+  await flush()
+  reply = null
+  t.mock.timers.tick(11000)
+  assert.equal(await delayed,true)
+  reply = {nonce:randomUUID()}
   const timeout = assert.rejects(stopConnector(client,helper),/未收到停止确认/)
   await flush()
-  t.mock.timers.tick(11000)
+  t.mock.timers.tick(21000)
   await timeout
 })
 
