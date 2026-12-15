@@ -17,6 +17,8 @@ assert not manifest.get('pages') and manifest['views'] == {'settings.llm': 'inde
 assert {widget['id'] for widget in manifest['widgets']} == {'codex-settings'}
 assert all(widget['entry'] in assets['page'] for widget in manifest['widgets'])
 assert set(manifest['permissions']) == {'llm', 'widgets'}
+assert manifest['nativeHelper'] == {'entry': 'fdunav-codex-helper.cjs'}
+assert manifest['nativeHelper']['entry'] in assets['launcher']
 assert all(entry in assets['page'] for entry in manifest['views'].values())
 assert json.loads((root/'runtime.json').read_text(encoding='utf-8'))['mark'] in assets['page']
 with ZipFile(root / 'package.zip', 'w') as archive:

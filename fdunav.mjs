@@ -73,6 +73,7 @@ export function connect(host = window) {
       port.postMessage({ type: 'signal', name: 'ready' })
       resolve({
         nativeHelper: helper ? {
+          bundled: message.capabilities?.nativeHelperPackage === true,
           status: () => request('nativeHelper',['status'],3000),
           wake: () => request('nativeHelper',['wake'])
         } : null,

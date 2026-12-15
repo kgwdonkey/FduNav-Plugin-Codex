@@ -199,14 +199,15 @@ test('wake probes reject extra fields, expired requests, an old page and wrong w
     await sleep(600)
   }
   assert.deepEqual(f.calls(), [])
-  for (const changes of [{ version:'1.3.1' }, { permissions:['llm'] }, { permissions:['llm','widgets','tasks'] },
+  for (const changes of [{ version:'1.3.1' }, { version:'1.4.0' }, {nativeHelper:{entry:'other.cjs'}},
+    { permissions:['llm'] }, { permissions:['llm','widgets','tasks'] },
     { widgets:[] }, { widgets:[{ ...manifest.widgets[0], transparent:true }] }]) {
     const before = f.calls().length
     f.config({ safeMode: false, installed:[{ enabled:true, manifest:{ ...manifest, ...changes } }] })
     f.write(probeKey, ping())
     await until(() => f.calls().length > before)
   }
-  assert.deepEqual(f.calls(), Array(5).fill('get'))
+  assert.deepEqual(f.calls(), Array(7).fill('get'))
   assert.equal(f.storage()[aliveKey], undefined)
   await helper.stop()
 })

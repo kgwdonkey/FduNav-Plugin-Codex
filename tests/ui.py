@@ -48,7 +48,7 @@ function attach(target,widget=false) {
       hostEvents.push({method:r.method,args:r.args,time:Date.now()})
       if (r.method==='nativeHelper') {
         if (r.args.length!==1) throw Error('unexpected native parameters')
-        if (method==='status') value={ok:true,status:'unbound'}
+        if (method==='status') value={ok:true,status:window.binding||'unbound',bundled:!!window.bundled}
         else if (method==='wake') value=wakeResult
         else throw Error('unsupported helper action')
       } else if (!widget && method==='showOriginal' && r.args.length===1) window.native=true
@@ -132,7 +132,7 @@ function attach(target,widget=false) {
   }
   target.contentWindow.postMessage({type:'fdunav:connect',apiVersion:1,pluginId:'local.fdunav.codex',
     surface:widget?'widget.codex-settings':'settings.llm',state:widget?{widget:widgetState}:{},
-    capabilities:window.useNative?{settings:true,nativeHelper:true}:undefined},'*',[channel.port2])
+    capabilities:window.useNative?{settings:true,nativeHelper:true,nativeHelperPackage:window.bundled===true}:undefined},'*',[channel.port2])
 }
 iframe.onload = () => attach(iframe)
 window.addWidget = () => {
@@ -657,7 +657,45 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     assert page.evaluate('!hostEvents.length && !pings.length && !launches.length')
     get('mode-codex').click()
     page.wait_for_function('pings.length===1')
-    expect(get('connection-note')).to_contain_text('fdunav-codex-helper.cjs')
+    get('start').click()
+    page.wait_for_timeout(650)
+    assert page.evaluate("pings.length===1 && !hostEvents.some(x=>x.args[0]==='wake') && !launches.length")
+    page.evaluate("acknowledge(pings[0].nonce)")
+    page.wait_for_function('launches.length===1')
+    page.evaluate('reply()')
+    expect(get('state')).to_contain_text('已配对')
+    assert page.evaluate("!hostEvents.some(x=>x.args[0]==='wake')")
+    frame.evaluate("constNow => { const now=Date.now; Date.now=()=>now()+constNow }", 17000)
+    page.evaluate("window.alreadyRunning=true")
+    get('start').click()
+    page.wait_for_function("launches.length===2")
+    assert page.evaluate("pings.length===2 && !hostEvents.some(x=>x.args[0]==='wake')")
+    page.evaluate('reply()')
+    expect(get('state')).to_contain_text('已配对')
+
+    page.goto('https://host.invalid/')
+    frame=page.frames[-1]
+    expect_mode('off','off')
+    get('mode-codex').click()
+    page.wait_for_function('pings.length===1')
+    get('start').click()
+    expect(get('connection-note')).to_contain_text('正在联系已安装')
+    frame.evaluate("() => { const now=Date.now; Date.now=()=>now()+17000 }")
+    expect(get('bind-external')).to_be_visible()
+    assert page.evaluate("!hostEvents.some(x=>x.args[0]==='wake') && !launches.length")
+    page.evaluate("window.wakeResult={ok:false,code:'cancelled'}")
+    get('bind-external').click()
+    expect(get('connection-note')).to_contain_text('已取消唤醒')
+    assert page.evaluate("hostEvents.filter(x=>x.args[0]==='wake').length===1 && !launches.length")
+
+    page.add_init_script('window.bundled=true')
+    page.goto('https://host.invalid/')
+    frame=page.frames[-1]
+    expect_mode('off','off')
+    get('mode-codex').click()
+    page.wait_for_function('pings.length===1')
+    expect(get('connection-note')).to_contain_text('授权随插件安装的本机助手')
+    expect(get('bind-external')).to_be_hidden()
     frame.evaluate("document.querySelector('#start').addEventListener('click',()=>window.clicked=Date.now(),true)")
     get('start').click()
     expect(get('connection-note')).to_contain_text('正在等待助手确认')
@@ -675,6 +713,7 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     page.evaluate("window.wakeResult={ok:false,code:'cancelled',error:pair.address}")
     get('start').click()
     expect(get('connection-note')).to_contain_text('已取消唤醒')
+    expect(get('bind-external')).to_be_hidden()
     assert address not in frame.locator('body').inner_text()
     assert page.evaluate("pings.length===2 && launches.length===1")
     get('settings').click()

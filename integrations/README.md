@@ -61,9 +61,11 @@ v1.4.0 沿用 API 1 和 `views["settings.llm"]`，另注册 `codex-settings` 独
 
 `connector.mjs` 负责本机连接的启停。点击「启动连接」会写入 `launcher-request-v1`，其中只有固定动作 `start`、随机请求编号和时间。用户手动运行的 `helper.mjs` 通过桌面 CLI 确认当前插件、设置视图和启用状态，然后发布 `desktop-v1` 配对和带同一编号的 `launcher-reply-v1`。`stop` 请求还会带上会话标识，助手核对归属后只关闭自己管理的当前服务。独立启动程序和其他模型服务不会收到关闭命令。状态检测只读，不使用旧 API Key，不产生推理请求。
 
-仅在握手声明 `capabilities.nativeHelper` 时，用户点击启动按钮才会触发 `nativeHelper.wake()`。宿主负责选择、授权和校验外部单文件助手。插件不提交路径、命令行或环境变量。助手进程启动后，页面发出 `launcher-probe-v1`，等待带同一随机编号和版本的 `launcher-alive-v1`，然后再发新的启动请求。未授权、文件变动或应答失效时停止操作。旧宿主仍可手动打开助手或设置 Windows 登录待命。
+清单的可选字段 `nativeHelper.entry` 指向包根的 `fdunav-codex-helper.cjs`。只有握手同时声明 `capabilities.nativeHelper`、`capabilities.nativeHelperPackage` 时，点击启动连接才可直接请求授权随包助手。用户看到真实的宿主确认。插件只调用无路径、无命令参数的 `nativeHelper.wake()`，不会自行决定可执行文件。进程启动后，页面以 `launcher-probe-v1` 核对一次性请求和版本，再发起新的启动请求。未授权、文件变动或应答失效时停止操作。
 
-助手待命、服务配对、连接状态与保存全局设置分别核验。新版助手接受 v1.3.1 原始清单的启停请求，但不会为旧页面确认新版唤醒协议。原生能力见 [FduNav 主程序 PR #61](https://github.com/CPJiNan/FduNav-Desktop/pull/61)。
+旧宿主没有随包能力时，若已有登录待命助手，页面会等待同一轮探测并复用助手。仅在用户明确选择「绑定外置助手」时才请求旧宿主的首次文件选择。已绑定旧助手的唤醒保留。
+
+助手待命、服务配对、连接状态与保存全局设置分别核验。新版助手接受 v1.3.1 和 v1.4.0 原始清单的启停请求，但不会为旧页面确认新版唤醒协议。原生能力见 [FduNav 主程序 PR #61](https://github.com/CPJiNan/FduNav-Desktop/pull/61)。
 
 ## 随上游升级
 

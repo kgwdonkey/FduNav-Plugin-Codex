@@ -221,6 +221,7 @@ test('desktop auto-install and pairing use upstream directories, permissions and
   await store.reload()
   assert.ok(store.snapshot(false).installed[0].enabled)
   assert.ok(await store.asset(id, 'mark.svg'))
+  assert.ok(await store.asset(id, manifest.nativeHelper.entry))
   await assert.rejects(store.asset(id, 'start.mjs'), {code:'ENOENT'})
   await store.setEnabled(id,false)
   await assert.rejects(installPage(client), /禁用/)

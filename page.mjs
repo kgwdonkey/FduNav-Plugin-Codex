@@ -41,6 +41,7 @@ let client, settings, pair, busy = '', edited = false, manual = false, conflict 
 let health, expiry, checking = false, repeat = false, revision = 0, nextCheck = 0, retries = 0
 let closing = false, widgetActive = true, controlDirty = false
 let probeId = 0, helperReady = 0, binding = ''
+let standbyCheck
 const modes = ['api','codex','off']
 let preview = '', observed, paused = false, verified = '', preferPair = false
 let notice = '', noticeError = false
@@ -70,8 +71,9 @@ function connectionStatus() {
   if (paused && !manual) return ['已关闭','已停止检测 Codex。点击「启动连接」或粘贴本机地址可重新使用。']
   if (!localAddress(address())) {
     if (client.nativeHelper) return ['等待启动',helperIsReady() ? '助手已待命，点击「启动连接」完成配对。' :
-      binding === 'unbound' ? '点击「启动连接」后，选择你单独解压的 fdunav-codex-helper.cjs 并授权。不要选择宿主插件目录里的副本。' :
-      '点击「启动连接」可唤醒本机助手并配对。']
+      client.nativeHelper.bundled && binding !== 'bound' && binding !== 'running' ?
+        '首次连接时，FduNav 会请你授权随插件安装的本机助手。' :
+      '点击「启动连接」即可连接本机 Codex。']
     return ['等待启动','首次使用请解压插件包，双击 ' + helper + ' 并保持助手运行。也可双击 ' + launcher + ' 直接启动。']
   }
   if (!settings.enabled) return [
@@ -214,6 +216,9 @@ function render() {
   const running = health?.state !== 'legacy' && (health?.models || health?.cli === 'checking') && Date.now() < health.until
   el('start').disabled = !!busy || !client || !settings || !!running
   el('start').textContent = busy === 'start' ? '启动中…' : running ? '已启动' : '启动连接'
+  el('bind-external').hidden = !client?.nativeHelper || client.nativeHelper.bundled ||
+    !launchError || binding !== 'unbound' || !!running
+  el('bind-external').disabled = !!busy
   el('stop-codex').hidden = paused || !(pair || effective() === 'codex' || health?.models)
   el('stop-codex').disabled = !!busy || conflict
   el('form').setAttribute('aria-busy',String(!!busy))
@@ -345,6 +350,7 @@ function helperIsReady() {
 
 async function checkHelper() {
   const token = ++probeId
+  standbyCheck = undefined
   const valid = () => token === probeId && !paused && !closing && widgetActive && !document.hidden && panel() === 'codex'
   if (!client.nativeHelper || !valid() || helperIsReady()) return
   helperReady = 0
@@ -356,11 +362,15 @@ async function checkHelper() {
         render()
       }
     }).catch(() => {})
-    if (await probeHelper(client,valid) && valid()) {
+    standbyCheck = probeHelper(client,valid)
+    if (await standbyCheck && valid()) {
       helperReady = Date.now()
       render()
     }
   } catch {}
+  finally {
+    if (token === probeId) standbyCheck = undefined
+  }
 }
 
 for (const mode of modes) {
@@ -410,14 +420,35 @@ for (const action of ['restore-api','disable-llm','stop-codex']) {
   el(action).onclick = () => changeMode(action)
 }
 
-el('start').onclick = () => run('start',async () => {
+el('start').onclick = () => startConnection(false)
+el('bind-external').onclick = () => startConnection(true)
+function startConnection(external) {
+  return run('start', () => startSession(external))
+}
+
+async function startSession(external) {
+  const native = client.nativeHelper
+  const valid = () => !closing && widgetActive && busy === 'start'
+  let ready = helperIsReady()
+  if (native && !native.bundled && !external && !ready) {
+    const state = await native.status().catch(() => null)
+    binding = state?.ok ? state.status : ''
+    if (binding === 'unbound') {
+      launchNote = '正在联系已安装的本机助手…'
+      render()
+      const current = standbyCheck
+      ready = await (current || probeHelper(client,valid))
+      if (!ready && valid()) throw Error('本机助手未响应。升级 FduNav 后可直接授权随包助手，旧版也可手动绑定外置助手。')
+    }
+  }
+  if (!valid()) return
   probeId++
-  const ready = helperIsReady()
+  standbyCheck = undefined
   helperReady = 0
-  if (client.nativeHelper && !ready) {
+  if (native && !ready && (native.bundled || external || binding === 'bound' || binding === 'running')) {
     launchNote = '正在通过 FduNav 唤醒助手…'
     render()
-    await wakeHelper(client,() => !closing && widgetActive && busy === 'start',() => {
+    await wakeHelper(client,valid,() => {
       launchNote = '正在等待助手确认就绪…'
       render()
     })
@@ -437,7 +468,7 @@ el('start').onclick = () => run('start',async () => {
   }
   adopt(latest,nextPair)
   launchNote = manual ? '已收到新配对。当前手动地址未变，清空地址即可使用自动配对。' : ''
-})
+}
 
 async function save() {
   if (!el('form').reportValidity()) return

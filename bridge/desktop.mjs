@@ -157,7 +157,8 @@ export function compatibleUpgrade(from, to) {
 export function matchesPage(page, { allowPrevious = false } = {}) {
   if (page?.id !== id || page.apiVersion !== manifest.apiVersion || !Array.isArray(page.permissions) ||
       !isDeepStrictEqual(page.views, manifest.views) || page.pages?.length || page.operations ||
-      page.hostPermissions?.length || page.accessPermissions?.length) return false
+      page.hostPermissions?.length || page.accessPermissions?.length ||
+      (page.nativeHelper && !isDeepStrictEqual(page.nativeHelper, manifest.nativeHelper))) return false
   // A user can replace the external helper before updating the installed UI.
   // Older pages retain their exact permission set. Wake probes require the current version.
   if (allowPrevious && page.version === '1.3.1') {
@@ -187,7 +188,7 @@ export async function installPage(client, consent = async () => false) {
     // Never give the host a user folder (e.g. Downloads) as a plugin directory.
     const staging = await mkdtemp(join(tmpdir(), 'fdunav-plugin-'))
     try {
-      for (const name of assets.page) {
+      for (const name of [...assets.page, manifest.nativeHelper.entry]) {
         if (!/^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*(?:\/[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)*$/i.test(name)) throw Error('无效的插件文件名。')
         await mkdir(dirname(join(staging,name)),{recursive:true})
         await copyFile(new URL('../' + name, import.meta.url), join(staging, name))
