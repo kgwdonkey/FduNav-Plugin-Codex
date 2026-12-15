@@ -1,7 +1,7 @@
 {
   "page": [
     "plugin.json", "index.html", "style.css", "mark.svg", "README.md", "runtime.json",
-    "profile.mjs", "fdunav.mjs", "page.mjs", "form.mjs", "connector.mjs",
+    "profile.mjs", "fdunav.mjs", "page.mjs", "form.mjs", "connector.mjs", "appearance.mjs", "appearance.css",
     "native/base.css", "native/tokens.css", "native/app.css", "native/llm.css",
     "native/host.json", "native/LICENSE", "native/NOTICE.md"
   ],

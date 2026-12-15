@@ -2,6 +2,11 @@
 [hidden] { display: none !important }
 html { scrollbar-width: thin; scrollbar-color: var(--color-border-default) transparent }
 body { background: var(--panel-bg) }
+html[data-appearance="compact"] #mode-heading { color: var(--color-accent) }
+html[data-appearance="compact"] .mode-options button[aria-pressed=true] {
+  background: var(--color-bg-hover);
+  box-shadow: none;
+}
 body.widget { display: flex; height: 100vh; flex-direction: column; overflow: hidden }
 body.widget main {
   flex: 1; min-height: 0; overflow: auto; padding: clamp(.75rem, 3.5vw, 1.75rem);

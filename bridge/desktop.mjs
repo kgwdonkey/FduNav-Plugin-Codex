@@ -159,11 +159,12 @@ export function matchesPage(page, { allowPrevious = false } = {}) {
       !isDeepStrictEqual(page.views, manifest.views) || page.pages?.length || page.operations ||
       page.hostPermissions?.length || page.accessPermissions?.length) return false
   // A user can replace the external helper before updating the installed UI.
-  // Only v1.3.1's exact, narrower declaration can continue to use start/stop.
+  // Older pages retain their exact permission set. Wake probes require the current version.
   if (allowPrevious && page.version === '1.3.1') {
     return isDeepStrictEqual(page.permissions, ['llm']) && !page.widgets?.length
   }
-  return page.version === version && isDeepStrictEqual(page.permissions.toSorted(), manifest.permissions.toSorted()) &&
+  const compatible = page.version === version || (allowPrevious && page.version === '1.4.0')
+  return compatible && isDeepStrictEqual(page.permissions.toSorted(), manifest.permissions.toSorted()) &&
     isDeepStrictEqual(page.widgets, manifest.widgets)
 }
 

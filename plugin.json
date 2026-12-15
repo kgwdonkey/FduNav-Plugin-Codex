@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "local.fdunav.codex",
   "name": "Codex 连接",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "从设置 → LLM 或托盘 → 桌面组件 → Codex 连接打开。可使用自己的 API Key、使用 ChatGPT 登录的 Codex，或关闭全局 LLM。",
   "permissions": [
     "llm",

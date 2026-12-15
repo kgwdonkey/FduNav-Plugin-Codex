@@ -333,9 +333,10 @@ test('safe mode, disabled or replaced plugin and mismatched host storage cannot 
   await helper.stop()
 })
 
-test('a v1.3.1 page can use the updated helper without adding a widget or changing the current provider', async t => {
+for (const release of ['1.3.1', '1.4.0']) test('a v' + release + ' page retains its original start and stop permissions', async t => {
   const f = await fixture(t)
-  const old = { ...manifest, version:'1.3.1', permissions:['llm'], widgets:[] }
+  const old = release === '1.3.1' ? { ...manifest, version:release, permissions:['llm'], widgets:[] } :
+    { ...manifest, version:release }
   f.config({ safeMode:false, installed:[{enabled:true,manifest:old}] })
   const helper = f.run()
   await helper.ready()

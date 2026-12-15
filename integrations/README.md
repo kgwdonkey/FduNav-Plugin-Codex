@@ -49,6 +49,10 @@ export async function summarize(sdk, text, output, stop) {
 
 工厂接收 `{home, cwd, workspace, profile}`，返回 `{api, models}`。启动模型列表和 `api.models(signal)` 返回的列表应含本服务的 `automaticModel` 标记。实现 `api.chat(request, signal, onDelta)` 时遵循 [HTTP 层](../bridge/http.mjs) 和 [请求转换](../bridge/protocol.mjs) 的数据形状。启动前验证自己的登录方式，响应取消请求，按真实数据去向更新告知文案。配对协议 1 校验 transport 和能力。只有双方都支持工作区才显示选择器。发布包内仅注册 Codex。插件消息和外部配置没有动态加载或执行模块的入口。
 
+## 随整窗主题显示
+
+见[主题和局部插件接入示例](appearance/README.md)。已有设置插槽的主题只需发布外观提示。局部增强页在自身服务握手完成后读取可选外观，未收到时继续使用其默认界面。普通组件不参与。
+
 ## 设置页和启动按钮
 
 v1.4.0 沿用 API 1 和 `views["settings.llm"]`，另注册 `codex-settings` 独立窗口。整窗主题没有原生设置入口时，用户可从系统托盘的「桌面组件」打开窗口。首次增加 `widgets` 权限时由用户重新启用插件。原有插件无需修改清单。

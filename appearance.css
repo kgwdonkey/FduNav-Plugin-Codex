@@ -1,0 +1,28 @@
+html[data-appearance] {
+  background-color: var(--panel-bg);
+  scrollbar-color: var(--color-border-control) var(--panel-bg);
+}
+html[data-appearance] body { padding: var(--setting-inset) }
+html[data-appearance="compact"] {
+  --button-radius: 2px;
+  --input-radius: 2px;
+  --panel-radius: 3px;
+  --color-action: var(--color-accent);
+  --color-link: var(--color-accent);
+  --color-focus: var(--color-accent);
+  --color-on-accent: var(--panel-bg);
+  --color-icon: var(--color-accent);
+  --color-text-secondary: color-mix(in srgb, var(--color-text-primary) 84%, var(--panel-bg));
+  --color-text-muted: var(--color-text-secondary);
+  --color-bg-hover: color-mix(in srgb, var(--color-accent) 12%, var(--panel-bg));
+  --color-bg-subtle: color-mix(in srgb, var(--color-accent) 5%, var(--panel-bg));
+  --color-bg-elevated: var(--color-bg-subtle);
+  --color-bg-selected: var(--color-bg-hover);
+  --color-border-default: color-mix(in srgb, var(--color-accent) 38%, var(--panel-bg));
+  --color-border-subtle: color-mix(in srgb, var(--color-accent) 22%, var(--panel-bg));
+}
+html[data-appearance="compact"] :is(.secondary-button, .primary-button) {
+  min-height: 34px;
+  padding: 5px 12px;
+  font-size: var(--font-size-sm);
+}

@@ -2,6 +2,7 @@ import { connect, draft, mergeEdits, activate, apply, codexConfigured, effective
 import { provider, manifest, bridgeKey, folderKey, localAddress } from './profile.mjs'
 import { disclosure, icon, makeEditor } from './form.mjs'
 import { launchConnector, stopConnector, readHealth, readControl, writeControl, probeHelper, wakeHelper } from './connector.mjs'
+import { followAppearance } from './appearance.mjs'
 
 const el = id => document.getElementById(id)
 const addressField = el('llm-base-url')
@@ -661,7 +662,10 @@ window.addEventListener('focus',resume)
 if (window.parent === window) message('请在 FduNav 中打开插件。',true)
 else connect().then(host => {
   client = host
-  if (!host.widget) return refresh()
+  if (!host.widget) {
+    followAppearance()
+    return refresh()
+  }
   document.body.classList.add('widget')
   el('widget-titlebar').hidden = false
   const main = document.querySelector('main')
