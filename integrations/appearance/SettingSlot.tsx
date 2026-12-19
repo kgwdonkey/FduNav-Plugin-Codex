@@ -19,28 +19,42 @@ export function SettingSlot({client, route, active, children}: Props) {
     useLayoutEffect(() => {
         const node = ref.current
         if (!mounted || !node) return
-        let open = false, disposed = false, frame = 0
+        let latest: Promise<void> | undefined
+        let disposed = false, frame = 0
         let previous = ''
         function close() {
-            if (open) void client.settings.close().catch(() => undefined)
-            open = false
+            if (latest) void client.settings.close().catch(() => undefined)
+            latest = undefined
             previous = ''
         }
         function update() {
             frame = 0
             if (disposed || !node) return
-            const rect = node.getBoundingClientRect()
-            const x = Math.ceil(Math.max(0, rect.left)), y = Math.ceil(Math.max(0, rect.top))
-            const width = Math.floor(Math.min(innerWidth, rect.right)) - x
-            const height = Math.floor(Math.min(innerHeight, rect.bottom)) - y
+            let {left, top, right, bottom} = node.getBoundingClientRect()
+            for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+                const style = getComputedStyle(parent)
+                if (style.overflowX === 'visible' && style.overflowY === 'visible') continue
+                const box = parent.getBoundingClientRect()
+                if (style.overflowX !== 'visible') {
+                    left = Math.max(left, box.left + parent.clientLeft)
+                    right = Math.min(right, box.left + parent.clientLeft + parent.clientWidth)
+                }
+                if (style.overflowY !== 'visible') {
+                    top = Math.max(top, box.top + parent.clientTop)
+                    bottom = Math.min(bottom, box.top + parent.clientTop + parent.clientHeight)
+                }
+            }
+            const x = Math.ceil(Math.max(0, left)), y = Math.ceil(Math.max(0, top))
+            const width = Math.floor(Math.min(innerWidth, right)) - x
+            const height = Math.floor(Math.min(innerHeight, bottom)) - y
             if (width <= 0 || height <= 0) return close()
             const region = {x, y, width, height}
             const key = JSON.stringify(region)
             if (key === previous) return
             previous = key
-            const request = open ? client.settings.setRegion(region) : client.settings.mount(route, region)
-            open = true
-            void request.catch(() => { if (!disposed) setFailed(true) })
+            const request = latest ? client.settings.setRegion(region) : client.settings.mount(route, region)
+            latest = request
+            void request.catch(() => { if (latest === request) setFailed(true) })
         }
         function schedule() {
             if (!frame) frame = requestAnimationFrame(update)
@@ -50,6 +64,7 @@ export function SettingSlot({client, route, active, children}: Props) {
         for (let p = node.parentElement; p; p = p.parentElement) resize.observe(p)
         window.addEventListener('resize', schedule)
         window.addEventListener('scroll', schedule, true)
+        window.visualViewport?.addEventListener('resize', schedule)
         document.addEventListener('transitionend', schedule, true)
         update()
         return () => {
@@ -58,6 +73,7 @@ export function SettingSlot({client, route, active, children}: Props) {
             cancelAnimationFrame(frame)
             window.removeEventListener('resize', schedule)
             window.removeEventListener('scroll', schedule, true)
+            window.visualViewport?.removeEventListener('resize', schedule)
             document.removeEventListener('transitionend', schedule, true)
             close()
         }
