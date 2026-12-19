@@ -22,7 +22,7 @@ html[data-appearance="compact"] {
   --color-border-subtle: color-mix(in srgb, var(--color-accent) 22%, var(--panel-bg));
 }
 html[data-appearance="compact"] :is(.secondary-button, .primary-button) {
-  min-height: 34px;
+  min-height: var(--compact-control-height,34px);
   padding: 5px 12px;
   font-size: var(--font-size-sm);
 }

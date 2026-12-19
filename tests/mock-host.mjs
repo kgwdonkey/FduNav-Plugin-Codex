@@ -24,9 +24,9 @@ switch (op) {
   case 'plugins install-directory': {
     assert.ok(isAbsolute(input))
     const flat = readdirSync(input, {recursive:true,withFileTypes:true}).filter(x=>x.isFile())
-    assert.equal(flat.length, assets.page.length)
-    for (const path of assets.page) assert.ok(readFileSync(join(input,path)).length)
     const manifest=JSON.parse(readFileSync(join(input,'plugin.json'), 'utf8'))
+    assert.equal(flat.length, assets.page.length + 1)
+    for (const path of [...assets.page,manifest.nativeHelper.entry]) assert.ok(readFileSync(join(input,path)).length)
     assert.deepEqual(manifest.permissions,['llm','widgets'])
     assert.equal(manifest.widgets[0].id,'codex-settings')
     assert.equal(manifest.id,id)

@@ -45,7 +45,7 @@ let standbyCheck
 const modes = ['api','codex','off']
 let preview = '', observed, paused = false, verified = '', preferPair = false
 let notice = '', noticeError = false
-let readEdits = () => ({})
+let readEdits, watcher
 const actual = () => conflict ? observed : settings
 const effective = () => effectiveMode(actual(),pair,verified)
 const panel = () => preview || effective()
@@ -127,6 +127,9 @@ function markEdited() {
 function populate() {
   edited = false
   clear.checked = false
+  readEdits = undefined
+}
+function showEditor() {
   const open = new Set([...el('prompts').querySelectorAll('[aria-expanded=true]')].map(item=>item.id))
   readEdits = makeEditor(el('prompts'), limit, settings, markEdited, open)
 }
@@ -148,9 +151,11 @@ function renderModes(warning) {
   const current = actual()
   const active = effective()
   const selected = panel()
+  if (settings && selected === 'codex' && !readEdits) showEditor()
   for (const mode of modes) {
     const button = el('mode-' + mode)
-    button.disabled = !settings || !!busy
+    button.hidden = mode === 'codex' && !!client?.mobile
+    button.disabled = button.hidden || !settings || !!busy
     button.setAttribute('aria-pressed',String(!!settings && mode === selected))
     el('panel-' + mode).hidden = !settings || mode !== selected
   }
@@ -178,6 +183,7 @@ function renderModes(warning) {
   el('off-heading').textContent = current.enabled ? '关闭全局 LLM' : '全局 LLM 已关闭'
   el('off-note').textContent = current.enabled ?
     '关闭后会中断当前模型请求，聊天、摘要和日报将停止调用模型。已存配置和密钥会保留。' :
+    client.mobile ? '聊天、摘要和日报不会调用模型。可在「使用自己的 API Key」中配置并启用服务。' :
     '聊天、摘要和日报不会调用模型。选择上方的 API Key 或 Codex 可配置并启用服务。'
   el('disable-llm').hidden = !current.enabled
   el('disable-llm').disabled = !!busy
@@ -287,7 +293,8 @@ async function run(action, work) {
     busy = ''
     render()
     if (action === 'refresh') void checkHelper()
-    if (action !== 'navigate' && action !== 'close' && !launchError) void observe(true)
+    if (!client.mobile && action !== 'navigate' && action !== 'close' && !launchError &&
+        (action !== 'refresh' || panel() === 'codex')) void observe(true)
   }
 }
 
@@ -314,6 +321,7 @@ function adopt(next, nextPair, overwrite = false) {
     populate()
   } else if (!sameAddress || pair?.session !== nextPair?.session || busy === 'start') clear.checked = false
   pair = nextPair
+  if (client.mobile) return
   addressField.placeholder = address() ? '本机配对地址已隐藏' : '启动连接或粘贴本机地址'
   if (keep && manual) return
   const savedHere = settings.baseUrl === address() && settings.model
@@ -322,12 +330,13 @@ function adopt(next, nextPair, overwrite = false) {
 
 function refresh() {
   return run('refresh', async () => {
-    const next = await client.llm('get')
+    if (client.mobile) return adopt(await client.llm('get'),null,true)
+    const [next,info] = await Promise.all([client.llm('get'),client.read(bridgeKey)])
     const control = await readControl(client,next.baseUrl)
     paused = control.paused
     controlDirty = false
     verified = control.verified
-    adopt(next,provider.parsePair(await client.read(bridgeKey)),true)
+    adopt(next,provider.parsePair(info),true)
   })
 }
 
@@ -634,8 +643,17 @@ async function observe(force = false) {
   const valid = () => current === revision && !document.hidden && !closing && widgetActive
   try {
     if (await client.editing() || !valid()) return
-    const [next,info] = await Promise.all([client.llm('get'),client.read(bridgeKey)])
-    const control = await readControl(client,next.baseUrl)
+    const next = await client.llm('get')
+    if (!valid()) return
+    if (client.mobile) {
+      if (!sameConnection(next)) {
+        adopt(next,null,true)
+        render()
+      }
+      return
+    }
+    if (!force && panel() !== 'codex' && sameConnection(next) && !conflict) return
+    const [info,control] = await Promise.all([client.read(bridgeKey),readControl(client,next.baseUrl)])
     if (!valid()) return
     const incoming = provider.parsePair(info)
     const changed = incoming?.session !== pair?.session || incoming?.address !== pair?.address ||
@@ -686,15 +704,18 @@ function resume(event) {
   render()
   if (!document.hidden) void observe(true)
 }
-const watcher = setInterval(observe,3000)
 document.addEventListener('visibilitychange',resume)
 window.addEventListener('pageshow',resume)
 window.addEventListener('focus',resume)
 if (window.parent === window) message('请在 FduNav 中打开插件。',true)
 else connect().then(host => {
   client = host
+  if (host.mobile) {
+    document.body.classList.add('mobile')
+    el('mobile-note').hidden = false
+  } else watcher = setInterval(observe,3000)
   if (!host.widget) {
-    followAppearance()
+    followAppearance(host.mobile ? manifest.id : undefined)
     return refresh()
   }
   document.body.classList.add('widget')

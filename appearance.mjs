@@ -18,15 +18,17 @@ export function appearance(data) {
   return {surface,text,accent,square,inset,scheme: lightness(text) > lightness(surface) ? 'dark' : 'light'}
 }
 
-export function followAppearance() {
-  if (window === parent || location.protocol !== 'fdunav-plugin:') return
+export function followAppearance(mobileId) {
+  const loopback = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/
+  if (window === parent || (mobileId ? !loopback.test(location.origin) : location.protocol !== 'fdunav-plugin:')) return
+  const origin = mobileId ? loopback : /^fdunav-plugin:\/\/[a-z0-9.-]+$/i
   const siblings = []
   for (let i = 0; i < parent.length; i++) {
     if (parent[i] !== window) siblings.push(parent[i])
   }
   if (!siblings.length) return
   function receive(event) {
-    if (!siblings.includes(event.source) || !/^fdunav-plugin:\/\/[a-z0-9.-]+$/i.test(event.origin) ||
+    if (!siblings.includes(event.source) || !origin.test(event.origin) || event.origin === location.origin ||
         event.ports.length || !event.isTrusted) return
     const values = appearance(event.data)
     if (!values) return
@@ -46,6 +48,6 @@ export function followAppearance() {
   }
   const timer = setTimeout(stop,2500)
   window.addEventListener('message',receive)
-  // The discovery message is a public constant. Only the active theme knows the destination origin.
-  for (const target of siblings) target.postMessage('fdunav:appearance:request:1','*')
+  const request = 'fdunav:appearance:request:1' + (mobileId ? ':' + mobileId : '')
+  for (const target of siblings) target.postMessage(request,'*')
 }

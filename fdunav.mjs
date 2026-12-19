@@ -6,17 +6,39 @@ function widgetState(state) {
     typeof state.visible === 'boolean' && typeof state.locked === 'boolean'
 }
 
-export function connect(host = window) {
+const editLock = id + ':settings'
+const editBusy = () => Error('另一窗口正在操作 Codex 设置，请稍后再试。')
+
+async function sharedEdit(window,work) {
+  if (!window.BroadcastChannel) return work ? work() : false
+  const channel = new window.BroadcastChannel(editLock)
+  let busy = false
+  try {
+    channel.onmessage = ({data}) => {
+      if (data === 'check' && work) channel.postMessage('busy')
+      if (data === 'busy') busy = true
+    }
+    channel.postMessage('check')
+    await new Promise(resolve => setTimeout(resolve,50))
+    if (!work) return busy
+    if (busy) throw editBusy()
+    return await work()
+  } finally {
+    channel.close()
+  }
+}
+
+export function connect(window = globalThis.window) {
   return new Promise(resolve => {
     function accept(event) {
       const message = event.data
       const widget = message?.surface === 'widget.' + widgetId
       let state = message?.state?.widget
-      if (host.parent === host || event.source !== host.parent || message?.type !== 'fdunav:connect' ||
+      if (window.parent === window || event.source !== window.parent || message?.type !== 'fdunav:connect' ||
           message.apiVersion !== manifest.apiVersion || message.pluginId !== id ||
           (widget ? !widgetState(state) : message.surface !== 'settings.llm' || state != null) ||
-          host.location.protocol !== 'fdunav-plugin:' || host.location.hostname !== id || !event.ports?.[0]) return
-      host.removeEventListener('message', accept)
+          window.location.protocol !== 'fdunav-plugin:' || window.location.hostname !== message.pluginId || !event.ports?.[0]) return
+      window.removeEventListener('message', accept)
       const port = event.ports[0]
       let next = 0, closed = false
       let onState
@@ -65,13 +87,15 @@ export function connect(host = window) {
         if (!result?.ok) throw new Error(result?.error || '无法访问 LLM 设置。')
         return result.data
       }
-      const locks = host.navigator?.locks
-      const editLock = id + ':settings'
+      const manager = window.navigator?.locks
+      const available = manager?.query().then(() => manager,() => null)
       const widgetCall = (action,input) => request('widgets',[action,input],3000)
       const settings = message.capabilities?.settings === true
-      const helper = message.capabilities?.nativeHelper === true
+      const mobile = window.location.protocol === 'http:'
+      const helper = !mobile && message.capabilities?.nativeHelper === true
       port.postMessage({ type: 'signal', name: 'ready' })
       resolve({
+        mobile,
         nativeHelper: helper ? {
           bundled: message.capabilities?.nativeHelperPackage === true,
           status: () => request('nativeHelper',['status'],3000),
@@ -91,18 +115,21 @@ export function connect(host = window) {
           drag: region => widgetCall('setDragRegions',[region]),
           close: () => widgetCall('close',{id:widgetId})
         } : null,
-        exclusive(work) {
-          if (!locks) return work()
+        async exclusive(work) {
+          const locks = await available
+          if (!locks) return sharedEdit(window,work)
           return locks.request(editLock,{ifAvailable:true},lock => {
-            if (!lock) throw Error('另一窗口正在操作 Codex 设置，请稍后再试。')
+            if (!lock) throw editBusy()
             return work()
           })
         },
         async editing() {
-          return !!locks && (await locks.query()).held.some(lock => lock.name === editLock)
+          const locks = await available
+          return locks ? (await locks.query()).held.some(lock => lock.name === editLock) : sharedEdit(window)
         },
         async llm(method, ...args) {
           if (method !== 'models') return call(method,args)
+          const locks = await available
           const run = () => call(method,args)
           const task = models.then(() => locks ? locks.request(id + ':models',run) : run())
           models = task.catch(() => {})
@@ -118,7 +145,7 @@ export function connect(host = window) {
           'onclose' in port ? () => { close(); port.close() } : null
       })
     }
-    host.addEventListener('message', accept)
+    window.addEventListener('message', accept)
   })
 }
 

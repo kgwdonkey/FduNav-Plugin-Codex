@@ -24,12 +24,15 @@ function palette(inset: number) {
 export function usePluginAppearance(pluginId?: string, inset = 0) {
     useLayoutEffect(() => {
         if (!pluginId || window === parent) return
-        const origin = 'fdunav-plugin://' + pluginId
+        const loopback = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/
+        const mobile = loopback.test(location.origin)
+        const request = 'fdunav:appearance:request:1' + (mobile ? ':' + pluginId : '')
         function respond(event: MessageEvent) {
-            if (!event.isTrusted || event.data !== 'fdunav:appearance:request:1' || event.origin !== origin ||
+            if (!event.isTrusted || event.data !== request || event.ports.length ||
                 !event.source || !('parent' in event.source) || event.source.parent !== parent ||
-                event.source === window || event.ports.length) return
-            event.source.postMessage({type: 'fdunav:appearance:1', ...palette(inset)}, origin)
+                event.source === window || event.origin === location.origin) return
+            if (mobile ? !loopback.test(event.origin) : event.origin !== 'fdunav-plugin://' + pluginId) return
+            event.source.postMessage({type: 'fdunav:appearance:1', ...palette(inset)}, event.origin)
         }
         window.addEventListener('message', respond)
         return () => window.removeEventListener('message', respond)

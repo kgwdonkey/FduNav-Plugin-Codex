@@ -291,8 +291,8 @@ test('one Terra connection serves all upstream LLM consumers with an in-memory S
   await t.test('daily report extracts evidence, generates overview and advice, then stores the report',async () => {
     db.getSources=()=>[source]
     db.dailyWrite(user,'settings','current',{sources:['notices']})
-    const data={'notices:list':{sources:[source],items:[notice]},'notices:detail':detail}
-    registerDailyReport(db,accounts,llm,{},async name=>({ok:true,data:data[name]}),register,()=>{},()=>{})
+    const notices={refresh:async()=>({sources:[source],items:[notice]}),detail:async()=>detail}
+    registerDailyReport(db,accounts,llm,register,{notices})
     await call('daily:generate')
     const report=db.dailyRead(user,'snapshot',localToday())
     assert.equal(report.aiError,'')

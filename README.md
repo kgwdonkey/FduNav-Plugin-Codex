@@ -1,10 +1,16 @@
-# Codex 连接 · FduNav Desktop
+# Codex 连接 · FduNav
 
 在 **设置 → LLM** 里选择自己的 API Key、用 ChatGPT 登录的 Codex，或关闭 LLM。聊天、通知摘要、日报和获授权的插件沿用 FduNav 的全局模型。安装插件后会保留当前配置，侧栏不会增加入口。
 
 [下载 v1.4.1 安装包 package.zip](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.4.1/package.zip) · [版本说明](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/tag/v1.4.1) · [使用与问题反馈](https://github.com/kgwdonkey/FduNav-Plugin-Codex/issues)
 
-## 从市场直接连接
+## 手机与平板
+
+移动适配包含在当前源码构建的 `package.zip` 中。上方 v1.4.1 发行包仍是桌面版。使用 [FduNav Mobile](https://github.com/CPJiNan/FduNav-Mobile) 时，打开 **设置 → LLM** 可以查看模型、关闭 LLM 或恢复已保存的 API 配置。填写接口和密钥时点「原版 LLM 设置」，完成后点「返回 Codex 连接」。手机与平板上的配置由各自的宿主管理。
+
+本机助手和 Codex 登录需要桌面环境。手机与平板不会启动助手、轮询桌面状态或连接电脑的本地地址。安装整窗主题时，在映景壁纸和新秩序之间选择一个使用，Codex 连接可以同时启用。原生设置与插件窗口共享当前设备的全局模型配置。
+
+## 在桌面端从市场直接连接
 
 1. 打开 Codex 桌面端，确认已用有 Codex 使用权限的 ChatGPT 账号登录。完成 FduNav 的首次登录和消息偏好设置。
 2. 在「设置 → 插件 → 插件市场」搜索 **Codex 连接**，安装并启用。也可以从本页下载 `package.zip`，在「安装插件 → 从压缩包安装」中直接导入 ZIP。
@@ -15,7 +21,7 @@
 
 ## 在整窗主题下打开
 
-在默认界面、映景壁纸 v1.0.4 或新秩序 v1.4.1 中打开 **设置 → LLM**。支持设置插槽的 FduNav 会在主题内显示 Codex 连接。配色、按钮形状和留白可随主题变化，打开原版 LLM 设置时沿用宿主外观。对接方式见[局部插件外观示例](https://github.com/kgwdonkey/FduNav-Plugin-Codex/tree/v1.4.1/integrations/appearance)。
+在默认界面、映景壁纸或新秩序中打开 **设置 → LLM**。支持设置插槽的 FduNav 会在主题内显示 Codex 连接。配色、按钮形状和留白可随主题变化，打开原版 LLM 设置时沿用宿主外观。对接方式见[局部插件外观示例](https://github.com/kgwdonkey/FduNav-Plugin-Codex/tree/main/integrations/appearance)。
 
 其他整窗主题没有接入时，可按 **Ctrl+,** 或在系统托盘选「原生设置 → LLM」，也可用「桌面组件 → Codex 连接 → 显示」。使用旧版宿主时可从插件管理卡片打开独立窗口。独立窗口与主窗口共用配置。若窗口无法操作，请先在托盘菜单中解锁该组件。修改自己的 API Key 时，点「前往主窗口配置」。
 
@@ -102,7 +108,7 @@ Codex 面板可见、全局 LLM 已启用且已有配对时，通常每 3 秒检
 
 ## 开发与验证
 
-本插件采用 [FduNav 插件 API 1](https://github.com/CPJiNan/FduNav-Desktop/blob/371d4ed0fa283fd745862c1e8ea9f3b414ad1ff5/src/shared/plugins.ts)，替换 `settings.llm` 视图。使用 [FduNav 命令行](https://github.com/CPJiNan/FduNav-Desktop/blob/371d4ed0fa283fd745862c1e8ea9f3b414ad1ff5/docs/cli.md) 配对，通过 [Codex App Server](https://developers.openai.com/codex/app-server/) 连接模型。部分协议字段仍为实验接口。只适配 FduNav 使用的文本和工具请求，每轮最多返回一个工具请求。
+本插件采用 [FduNav 插件 API 1](https://github.com/CPJiNan/FduNav-Desktop/blob/77989e48b1f8528ceed8ff38eaa5c1243cdd0324/src/shared/plugins.ts)，替换 `settings.llm` 视图。使用 [FduNav 命令行](https://github.com/CPJiNan/FduNav-Desktop/blob/77989e48b1f8528ceed8ff38eaa5c1243cdd0324/docs/cli.md) 配对，通过 [Codex App Server](https://developers.openai.com/codex/app-server/) 连接模型。部分协议字段仍为实验接口。只适配 FduNav 使用的文本和工具请求，每轮最多返回一个工具请求。
 
 开发者请在源码根目录先执行 `npm ci --ignore-scripts` 安装构建工具，再运行 `python build.py` 构建 `package.zip`。已在 Windows 上测试，macOS 的完整流程尚未实机验证。参阅[验证记录](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.4.1/TESTING.md)、[功能覆盖](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.4.1/COVERAGE.md)和[其他插件接入指南](https://github.com/kgwdonkey/FduNav-Plugin-Codex/blob/v1.4.1/integrations/README.md)。
 
