@@ -141,12 +141,12 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
     throw Error('配对会话无效。')
   }
   const failed = new Set()
-  let cli = 'unknown', ids = [], checked, lastTime, pending, job, manual
+  let cli = 'unknown', ids = [], checked, lastTime, pending, job, manual, manualScope
   let closed = false, recheck = false
 
   function store(list, status, time) {
     checked = time
-    recheck = false
+    recheck = !!(job?.recheck || manual?.recheck)
     const choices = provider.choices(list)
     ids = choices.length && provider.recognize(list) ? [provider.automaticModel, ...choices] : []
     cli = ids.length ? 'ready' : status
@@ -161,6 +161,13 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
     previous?.controller.abort(reason)
   }
 
+  function invalidate() {
+    manual = null
+    manualScope?.abort()
+    manualScope = null
+    cancel()
+  }
+
   function expire(time) {
     const deadline = job.started + checkMs
     cancel(new DOMException('Codex 模型列表读取超时。', 'TimeoutError'))
@@ -172,8 +179,7 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
   function clock() {
     const time = now()
     if (time < lastTime) {
-      manual = null
-      cancel()
+      invalidate()
       store(null, 'unknown', undefined)
     } else {
       if (job && time - job.started >= checkMs) expire(time)
@@ -194,10 +200,15 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
 
   // Explicit /models requests may also sync a workspace. Keep that behavior
   // and let health checks reuse their result without starting a second CLI.
-  function requestModels(signal) {
+  async function requestModels(signal) {
+    signal.throwIfAborted()
+    if (closed) throw new DOMException('连接已关闭。', 'AbortError')
     const request = { started: clock() }
+    codex.syncWorkspace?.()
+    if (job && !codex.healthModels) return waitFor(job.promise, signal)
+    manualScope ??= new AbortController()
     manual = request
-    request.promise = loadManual(request, signal)
+    request.promise = loadManual(request, AbortSignal.any([signal, manualScope.signal]))
     return request.promise
   }
 
@@ -206,6 +217,7 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
       const list = await waitFor(codex.models(signal), signal)
       signal.throwIfAborted()
       const elapsed = clock() - request.started
+      signal.throwIfAborted()
       if (elapsed < 0 || elapsed >= checkMs) throw new DOMException('Codex 请求超时。', 'TimeoutError')
       if (manual === request) record(list)
       return list
@@ -263,13 +275,12 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
   }
 
   async function snapshot() {
-    const state = await Promise.resolve().then(desktop).catch(() => 'unknown')
+    const state = await Promise.resolve().then(() => closed ? 'unknown' : desktop()).catch(() => 'unknown')
     const gui = ['running', 'offline'].includes(state) ? state : 'unknown'
     const header = ['fdunav-health-v1', 'session-' + session, 'desktop-' + gui]
     if (closed) return [...header, 'cli-unknown']
     if (codex.desktopBound?.() && gui !== 'running') {
-      manual = null
-      cancel()
+      invalidate()
       store(null, 'unknown', undefined)
       return [...header, 'cli-' + gui]
     }
@@ -301,12 +312,13 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
         failed.delete(model)
         if (ids.includes(model)) return
       } else if (ids.includes(model)) failed.add(model)
-      cancel()
+      if (job) job.recheck = true
+      if (manual) manual.recheck = true
       recheck = true
     },
     close() {
       closed = true
-      cancel()
+      invalidate()
       desktop.close?.()
     }
   }

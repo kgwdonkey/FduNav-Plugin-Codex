@@ -33,42 +33,58 @@ async function complete(codex, request, res, signal) {
   const meta = { id: 'chatcmpl-' + randomUUID(), created: Math.floor(Date.now() / 1000), model: request.model }
   const send = data => res.write('data: ' + JSON.stringify({ ...meta, object: 'chat.completion.chunk', ...data }) + '\n\n')
   const chunk = (delta, finish_reason = null) => send({ choices: [{ index: 0, delta, finish_reason }] })
-  let started = false
+  let started = false, buffered = '', timer
   function begin() {
     if (started) return
     started = true
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' })
     chunk({ role: 'assistant' })
   }
+  function flush() {
+    clearTimeout(timer)
+    timer = undefined
+    if (buffered && !signal.aborted && !res.destroyed) chunk({ content: buffered })
+    buffered = ''
+  }
+  function emit(content) {
+    if (!request.stream || !content || signal.aborted || res.destroyed) return
+    if (!started) {
+      begin()
+      chunk({ content })
+      return
+    }
+    buffered += content
+    if (buffered.length >= 1024) flush()
+    else timer ??= setTimeout(flush, 16)
+  }
 
   // FduNav closes a stream after 60s without any bytes. Comments do not become chat content.
   const heartbeat = request.stream && setInterval(() => {
+    if (signal.aborted || res.destroyed) return
     begin()
     res.write(': waiting\n\n')
   }, 15000)
+  let result
   try {
-    const result = await codex.chat(request, signal, content => {
-      if (!request.stream || !content) return
-      begin()
-      chunk({ content })
-    })
-    signal.throwIfAborted()
-    const reason = result.call ? 'tool_calls' : 'stop'
-    if (!request.stream) {
-      const message = { role: 'assistant', content: result.text || null }
-      if (result.call) message.tool_calls = [result.call]
-      json(res, 200, { ...meta, object: 'chat.completion', usage: result.usage,
-        choices: [{ index: 0, message, finish_reason: reason }] })
-      return
-    }
-    begin()
-    if (result.call) chunk({ tool_calls: [{ index: 0, ...result.call }] })
-    chunk({}, reason)
-    if (result.usage) send({ choices: [], usage: result.usage })
-    res.end('data: [DONE]\n\n')
+    result = await codex.chat(request, signal, emit)
   } finally {
     if (heartbeat) clearInterval(heartbeat)
+    flush()
   }
+  signal.throwIfAborted()
+  const reason = result.call ? 'tool_calls' : 'stop'
+  if (!request.stream) {
+    const message = { role: 'assistant', content: result.text || null }
+    if (result.call) message.tool_calls = [result.call]
+    json(res, 200, { ...meta, object: 'chat.completion', usage: result.usage,
+      choices: [{ index: 0, message, finish_reason: reason }] })
+    return
+  }
+  begin()
+  if (result.call) chunk({ tool_calls: [{ index: 0, ...result.call }] })
+  chunk({}, reason)
+  if (result.usage) send({ choices: [], usage: result.usage })
+  res.end('data: [DONE]\n\n')
 }
 
 export function createBridge(codex, pairing, report = () => {}, options) {

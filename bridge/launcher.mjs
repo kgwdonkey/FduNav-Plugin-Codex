@@ -66,15 +66,14 @@ export async function openBridge(start, { workspace, signal, managedByHelper = f
     const provider = {
       chat: api.chat.bind(api),
       desktopBound: api.desktopBound,
-      healthModels: api.models.bind(api),
-      async models(signal) {
+      models: api.models.bind(api),
+      syncWorkspace() {
         const bound = client
         if (bound && profile.capabilities?.workspace) {
           void folders.sync(folderClient, session).then(changed => {
             if (changed && client === bound) return publish(bound)
           }).catch(() => console.error('无法同步工作区，请刷新插件页。'))
         }
-        return api.models(signal)
       }
     }
     server = createBridge(provider, pairing, msg => console.error(msg), { session, models })
