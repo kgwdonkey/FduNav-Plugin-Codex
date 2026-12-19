@@ -710,10 +710,8 @@ window.addEventListener('focus',resume)
 if (window.parent === window) message('请在 FduNav 中打开插件。',true)
 else connect().then(host => {
   client = host
-  if (host.mobile) {
-    document.body.classList.add('mobile')
-    el('mobile-note').hidden = false
-  } else watcher = setInterval(observe,3000)
+  if (host.mobile) document.body.classList.add('mobile')
+  else watcher = setInterval(observe,3000)
   if (!host.widget) {
     followAppearance(host.mobile ? manifest.id : undefined)
     return refresh()
