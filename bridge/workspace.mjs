@@ -9,8 +9,8 @@ const run = promisify(execFile)
 export const powershell = () => join(process.env.SystemRoot || 'C:\\Windows', 'System32',
   'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
-async function pickFolder() {
-  const options = { timeout: 90000, windowsHide: true, encoding: 'utf8' }
+async function pickFolder(signal) {
+  const options = { signal, timeout: 90000, windowsHide: true, encoding: 'utf8' }
   try {
     if (process.platform === 'win32') {
       const script = [
@@ -80,26 +80,27 @@ export async function workspaces(home, temporary, picker = pickFolder) {
     missing = false
   }
   // Only a fresh request from our plugin's own storage may open the native dialog.
-  async function sync(client, session) {
-    if (pending) return
+  async function sync(client, session, signal) {
+    if (pending || signal?.aborted) return
     pending = true
     try {
       const entry = await client.read(folderKey)
-      if (!entry || entry.session !== session || entry.nonce === handled || !/^[a-f0-9-]{36}$/.test(entry.nonce) ||
+      if (signal?.aborted || !entry || entry.session !== session || entry.nonce === handled || !/^[a-f0-9-]{36}$/.test(entry.nonce) ||
           !Number.isSafeInteger(entry.time) || Math.abs(Date.now() - entry.time) > 20000 ||
           !['pick', 'reset'].includes(entry.action)) return
       handled = entry.nonce
       const reply = { nonce: entry.nonce }
       try {
-        const path = entry.action === 'reset' ? null : await picker()
+        const path = entry.action === 'reset' ? null : await picker(signal)
         const fresh = await client.read(folderKey)
-        if (fresh?.nonce !== entry.nonce || fresh.session !== session || fresh.action !== entry.action ||
+        if (signal?.aborted || fresh?.nonce !== entry.nonce || fresh.session !== session || fresh.action !== entry.action ||
             Math.abs(Date.now() - entry.time) > 100000) return
         if (path === '') reply.cancelled = true
         else await choose(path)
       } catch {
         reply.error = '未能打开或保存所选文件夹，请检查访问权限。'
       }
+      if (signal?.aborted) return
       await client.write(folderKey, { ...reply, workspace: info() })
       return !reply.error && !reply.cancelled
     } finally {

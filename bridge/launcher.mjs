@@ -30,10 +30,12 @@ export async function openBridge(start, { workspace, signal, managedByHelper = f
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('端口应在 1024 至 65535 之间。')
   await mkdir(home, { recursive: true, mode: 0o700 })
   const cwd = await mkdtemp(join(tmpdir(), 'fdunav-codex-'))
+  const folderScope = new AbortController()
   let server, client
   const cleanup = () => rmdir(cwd).catch(() => {})
   function stop() {
     client = null
+    folderScope.abort()
     if (!server?.listening) return
     server.close()
     server.closeAllConnections()
@@ -70,7 +72,7 @@ export async function openBridge(start, { workspace, signal, managedByHelper = f
       syncWorkspace() {
         const bound = client
         if (bound && profile.capabilities?.workspace) {
-          void folders.sync(folderClient, session).then(changed => {
+          void folders.sync(folderClient, session, folderScope.signal).then(changed => {
             if (changed && client === bound) return publish(bound)
           }).catch(() => console.error('无法同步工作区，请刷新插件页。'))
         }
