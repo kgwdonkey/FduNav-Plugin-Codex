@@ -38,7 +38,7 @@ async function pickFolder(signal) {
 // The active path is chosen on the desktop. Neither HTTP bodies nor chat text can supply paths.
 export async function workspaces(home, temporary, picker = pickFolder) {
   const file = join(home, 'workspace.json')
-  let selected = '', missing = false, pending = false, handled
+  let selected = '', missing = false, handled, chooser, revision = 0, pending = Promise.resolve()
   async function valid(path) {
     if (typeof path !== 'string' || !isAbsolute(path) || /[\r\n\0]/.test(path) ||
         (process.platform === 'win32' && /^[/\\]{2}/.test(path))) throw Error('请使用本机文件夹。')
@@ -54,10 +54,12 @@ export async function workspaces(home, temporary, picker = pickFolder) {
     else if (error.path !== file) missing = true
   }
   async function current() {
-    if (selected) {
+    while (selected) {
+      const directory = selected
       try {
-        if (await valid(selected) === selected) return selected
+        if (await valid(directory) === directory && selected === directory) return directory
       } catch {}
+      if (selected !== directory) continue
       selected = ''
       missing = true
     }
@@ -81,31 +83,41 @@ export async function workspaces(home, temporary, picker = pickFolder) {
   }
   // Only a fresh request from our plugin's own storage may open the native dialog.
   async function sync(client, session, signal) {
-    if (pending || signal?.aborted) return
-    pending = true
+    if (signal?.aborted) return
+    const check = ++revision
+    const entry = await client.read(folderKey)
+    if (signal?.aborted || check !== revision || !entry || entry.session !== session || entry.nonce === handled ||
+        !/^[a-f0-9-]{36}$/.test(entry.nonce) || !Number.isSafeInteger(entry.time) ||
+        Math.abs(Date.now() - entry.time) > 20000 || !['pick', 'reset'].includes(entry.action)) return
+    handled = entry.nonce
+    chooser?.abort()
+    chooser = new AbortController()
+    const scope = signal ? AbortSignal.any([signal, chooser.signal]) : chooser.signal
+    const task = pending.then(() => respond(client, entry, scope))
+    pending = task.catch(() => {})
+    return task
+  }
+  async function respond(client, entry, signal) {
+    if (signal.aborted || Math.abs(Date.now() - entry.time) > 20000) return
+    const reply = { nonce: entry.nonce }
+    const failure = '未能打开或保存所选文件夹，请检查访问权限。'
+    let path
     try {
-      const entry = await client.read(folderKey)
-      if (signal?.aborted || !entry || entry.session !== session || entry.nonce === handled || !/^[a-f0-9-]{36}$/.test(entry.nonce) ||
-          !Number.isSafeInteger(entry.time) || Math.abs(Date.now() - entry.time) > 20000 ||
-          !['pick', 'reset'].includes(entry.action)) return
-      handled = entry.nonce
-      const reply = { nonce: entry.nonce }
-      try {
-        const path = entry.action === 'reset' ? null : await picker(signal)
-        const fresh = await client.read(folderKey)
-        if (signal?.aborted || fresh?.nonce !== entry.nonce || fresh.session !== session || fresh.action !== entry.action ||
-            Math.abs(Date.now() - entry.time) > 100000) return
-        if (path === '') reply.cancelled = true
-        else await choose(path)
-      } catch {
-        reply.error = '未能打开或保存所选文件夹，请检查访问权限。'
-      }
-      if (signal?.aborted) return
-      await client.write(folderKey, { ...reply, workspace: info() })
-      return !reply.error && !reply.cancelled
-    } finally {
-      pending = false
+      path = entry.action === 'reset' ? null : await picker(signal)
+    } catch {
+      reply.error = failure
     }
+    if (signal.aborted) return
+    const fresh = await client.read(folderKey)
+    if (signal.aborted || fresh?.nonce !== entry.nonce || fresh.session !== entry.session || fresh.action !== entry.action ||
+        Math.abs(Date.now() - entry.time) > 100000) return
+    if (path === '') reply.cancelled = true
+    else if (!reply.error) {
+      try { await choose(path) } catch { reply.error = failure }
+    }
+    if (signal.aborted) return
+    await client.write(folderKey, { ...reply, workspace: info() })
+    return !reply.error && !reply.cancelled
   }
   return { current, info, choose, sync }
 }

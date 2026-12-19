@@ -198,18 +198,30 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
   }
   if (models?.length) record(models)
 
+  async function joinManual(request, signal) {
+    request.readers++
+    try {
+      return await waitFor(request.promise, signal)
+    } finally {
+      request.readers--
+      if (!request.readers && signal?.aborted) request.controller.abort(signal.reason)
+    }
+  }
+
   // Explicit /models requests may also sync a workspace. Keep that behavior
   // and let health checks reuse their result without starting a second CLI.
   async function requestModels(signal) {
     signal.throwIfAborted()
     if (closed) throw new DOMException('连接已关闭。', 'AbortError')
-    const request = { started: clock() }
+    const started = clock()
     codex.syncWorkspace?.()
     if (job && !codex.healthModels) return waitFor(job.promise, signal)
     manualScope ??= new AbortController()
+    const request = { started, controller: new AbortController(), readers: 0 }
     manual = request
-    request.promise = loadManual(request, AbortSignal.any([signal, manualScope.signal]))
-    return request.promise
+    const scope = AbortSignal.any([request.controller.signal, manualScope.signal, AbortSignal.timeout(checkMs)])
+    request.promise = loadManual(request, scope)
+    return joinManual(request, signal)
   }
 
   async function loadManual(request, signal) {
@@ -266,7 +278,7 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
     signal?.throwIfAborted()
     if (closed) throw new DOMException('连接已关闭。', 'AbortError')
     const time = clock()
-    if (manual) return waitFor(manual.promise, signal)
+    if (manual && !manual.controller.signal.aborted) return joinManual(manual, signal)
     if (!job) {
       job = { controller: new AbortController(), started: time }
       job.promise = load(job)
