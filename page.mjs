@@ -40,6 +40,7 @@ let discard = '', launchNote = '', launchError = false
 let client, settings, pair, busy = '', edited = false, manual = false, conflict = false
 let health, expiry, checking = false, repeat = false, revision = 0, nextCheck = 0, retries = 0
 let closing = false, widgetActive = true, controlDirty = false
+let widgetRevision = 0, pendingRestore
 let probeId = 0, helperReady = 0, binding = ''
 let standbyCheck
 const modes = ['api','codex','off']
@@ -272,7 +273,8 @@ async function run(action, work) {
     else await client.exclusive(work)
   }
   catch (error) {
-    if (['restore-api','disable-llm','stop-codex','navigate','close'].includes(action) || !settings ||
+    if (!widgetActive && error.restore) pendingRestore = error.restore
+    if (['refresh','restore','restore-api','disable-llm','stop-codex','navigate','close'].includes(action) || !settings ||
         error.message?.includes('另一窗口')) {
       notice = error.message || '操作失败，请刷新后重试。'
       noticeError = true
@@ -481,15 +483,20 @@ async function startSession(external) {
 
 async function save() {
   if (!el('form').reportValidity()) return
+  const current = widgetRevision
+  function check() {
+    if (current !== widgetRevision) throw Error('窗口已隐藏或锁定，未保存本次设置。')
+  }
   return run('save', async () => {
+    check()
     const url = address()
     const model = modelField.value
     const edits = readEdits()
     const unchangedConnection = bound() && model === settings.model
     if (!unchangedConnection) resetHealth()
     settings = unchangedConnection
-      ? await apply(client,settings,url,model,clear.checked,edits)
-      : await activate(client,settings,url,model,clear.checked,text=>message(text),edits,provider)
+      ? await apply(client,settings,url,model,clear.checked,edits,check)
+      : await activate(client,settings,url,model,clear.checked,text=>message(text),edits,provider,check)
     if (!unchangedConnection) {
       verified = url
       paused = preferPair = false
@@ -730,13 +737,29 @@ else connect().then(host => {
   }
   host.widget.onState(state => {
     widgetActive = state.visible && !state.locked
+    if (!widgetActive) {
+      widgetRevision++
+      clear.checked = false
+    }
     main.inert = !widgetActive
     revision++
     resetHealth()
     render()
     if (!widgetActive) return
     drag()
-    if (!settings) void refresh()
+    if (pendingRestore) {
+      const restore = pendingRestore
+      pendingRestore = undefined
+      void run('restore',async () => {
+        try {
+          await restore()
+        } catch (error) {
+          if (!widgetActive) pendingRestore = restore
+          throw error
+        }
+        notice = '上次连接未完成，全局 LLM 已恢复关闭。'
+      })
+    } else if (!settings) void refresh()
     else void observe(true)
   })
   new ResizeObserver(drag).observe(title)

@@ -182,8 +182,9 @@ export function mergeEdits(latest, previous, edits = {}) {
   return merged
 }
 
-export async function apply(client, previous, baseUrl, model, confirmed, edits = {}) {
+export async function apply(client, previous, baseUrl, model, confirmed, edits = {}, check) {
   const latest = await client.llm('get')
+  check?.()
   if (!latest.enabled || !unchanged(latest,previous)) {
     throw new Error('其他页面已更改 LLM 设置。请刷新并重新测试。')
   }
@@ -225,21 +226,24 @@ export async function changeService(client, previous, action, pair, verifiedAddr
 }
 
 // FduNav only permits testing enabled configurations. Undo our own toggle on failure.
-export async function activate(client, previous, url, model, confirmed = false, progress = () => {}, edits = {}, profile = provider) {
+export async function activate(client, previous, url, model, confirmed = false, progress = () => {}, edits = {}, profile = provider, check) {
   const latest = await client.llm('get')
+  check?.()
   if (!unchanged(latest, previous) || latest.enabled !== previous.enabled) {
     throw new Error('LLM 设置已变化，请刷新后重试。')
   }
   if (latest.hasApiKey && !confirmed) throw new Error('请确认已备份原密钥。')
   const input = draft(mergeEdits(latest, previous, edits), url, model)
-  let switched = false
+  let switched
   try {
     if (!latest.enabled) {
       await client.llm('setEnabled', true)
-      switched = true
+      switched = JSON.stringify({ ...latest, enabled:true })
     }
+    check?.()
     progress('正在确认模型权限…')
     const models = await client.llm('models', input)
+    check?.()
     if (!profile.recognize(models) || !models.includes(model)) {
       const err = new Error(profile.label(model) + ' 暂不可用，请选择其他模型。')
       err.models = models
@@ -247,15 +251,23 @@ export async function activate(client, previous, url, model, confirmed = false, 
     }
     progress('正在测试 ' + profile.label(model) + '…')
     await client.llm('test', { ...input, connectionTestPrompt: 'Reply with only OK.' })
+    check?.()
     progress('正在保存连接…')
-    return await apply(client, latest, url, model, confirmed, edits)
+    return await apply(client, latest, url, model, confirmed, edits, check)
   } catch (error) {
     if (switched) {
-      try {
+      const restore = async () => {
         const after = await client.llm('get')
-        if (after.enabled && unchanged(after, latest)) await client.llm('setEnabled', false)
+        if (!after.enabled) return
+        if (JSON.stringify(after) !== switched) throw Error('其他页面已更改 LLM 设置，请核对启用状态。')
+        await client.llm('setEnabled', false)
+      }
+      try {
+        await restore()
       } catch {
-        throw new Error(error.message + ' 请在 LLM 设置中核对启用状态。')
+        const failure = new Error(error.message + ' 请在 LLM 设置中核对启用状态。')
+        if (client.widget) failure.restore = restore
+        throw failure
       }
     }
     throw error
