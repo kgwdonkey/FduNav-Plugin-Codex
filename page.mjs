@@ -327,7 +327,7 @@ async function run(action, work) {
   }
   catch (error) {
     if (!widgetActive && error.restore) pendingRestore = error.restore
-    if (['refresh','restore','restore-api','disable-llm','stop-codex','navigate','close'].includes(action) || !settings ||
+    if (['refresh','restore','restore-api','disable-llm','stop-codex','navigate','close','takeover'].includes(action) || !settings ||
         error.message?.includes('另一窗口')) {
       notice = error.message || '操作失败，请刷新后重试。'
       noticeError = true
@@ -427,7 +427,10 @@ function setTakeover(enabled,back = false) {
     }
     await client.write(takeoverKey,enabled)
     automatic = enabled
-    if (enabled && managed() && !paused && !ownsGlobal && health?.models) await startSession(false)
+    if (enabled && !ownsGlobal && !paused && managed() && pair.managedByHelper) {
+      const helper = await client.nativeHelper.status()
+      if (helper?.ok && helper.status === 'running') await startSession(false)
+    }
   })
 }
 takeover.onclick = () => setTakeover(!automatic)

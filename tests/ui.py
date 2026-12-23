@@ -829,13 +829,14 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     page.evaluate('reply()')
     expect(get('state')).to_contain_text('已配对')
     assert page.evaluate('settings')==saved_api
-    page.evaluate('window.failSwitch=true')
+    page.evaluate("window.binding='running';window.failSwitch=true;window.hold=true")
+    frame.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     get('takeover').click()
     page.wait_for_function('launches.length===2')
     page.evaluate('reply()')
     expect(get('mode-notice')).to_contain_text('模拟测试失败')
     assert page.evaluate('settings')==saved_api
-    page.evaluate('window.failSwitch=false')
+    page.evaluate('window.failSwitch=false;window.hold=false;window.releaseHealth?.()')
     get('start').click()
     page.wait_for_function('launches.length===3')
     page.evaluate('reply()')
