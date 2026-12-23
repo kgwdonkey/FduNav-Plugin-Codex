@@ -63,9 +63,9 @@ v1.4.0 沿用 API 1 和 `views["settings.llm"]`，另注册 `codex-settings` 独
 
 清单的可选字段 `nativeHelper.entry` 指向包根的 `fdunav-codex-helper.cjs`。只有握手同时声明 `capabilities.nativeHelper`、`capabilities.nativeHelperPackage` 时，点击启动连接才可直接请求授权随包助手。用户看到真实的宿主确认。插件只调用无路径、无命令参数的 `nativeHelper.wake()`，不会自行决定可执行文件。进程启动后，页面以 `launcher-probe-v1` 核对一次性请求和版本，再发起新的启动请求。未授权、文件变动或应答失效时停止操作。
 
-旧宿主没有随包能力时，若已有登录待命助手，页面会等待同一轮探测并复用助手。仅在用户明确选择「绑定外置助手」时才请求旧宿主的首次文件选择。已绑定旧助手的唤醒保留。
+旧宿主没有随包能力时，若同版本的外置助手已经启动，页面会等待同一轮探测并复用助手。仅在用户明确选择「绑定外置助手」时才请求旧宿主的首次文件选择。已绑定旧助手的唤醒保留。
 
-助手待命、服务配对、连接状态与保存全局设置分别核验。新版助手接受 v1.3.1 和 v1.4.0 原始清单的启停请求，但不会为旧页面确认新版唤醒协议。原生能力见 [FduNav 主程序 PR #61](https://github.com/CPJiNan/FduNav-Desktop/pull/61)。
+助手待命、服务配对、连接状态与保存全局设置分别核验。新版助手接受 v1.3.1、v1.4.0 和 v1.4.1 原始清单的启停请求，但不会为旧页面确认新版唤醒协议。原生能力见 [FduNav 主程序 PR #61](https://github.com/CPJiNan/FduNav-Desktop/pull/61)。
 
 ## 随上游升级
 

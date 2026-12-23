@@ -35,7 +35,7 @@ const prompts = await import(shared+'llm-prompts.ts')
 // Keep the renderer data driven. Read display metadata at release time, without
 // running any widget/plugin or bundling the host application into the plugin.
 const panel = await readFile(join(renderer,'LlmPanel.tsx'), 'utf8')
-const single = [...panel.matchAll(/\{key: '([a-zA-Z0-9_]+)', label: '([^']+)'\}/g)].map(([,key,label])=>({key,label}))
+const single = [...panel.matchAll(/\{key: '([a-zA-Z0-9_]+)', (?:read: [^,\n]+, )?label: '([^']+)'\}/g)].map(([,key,label])=>({key,label}))
 const sections = [...panel.matchAll(/<PromptSection id="llm-([^"]+)" label="([^"]+)">([\s\S]*?)<\/PromptSection>/g)]
 const groups = sections.map(([,group,label,body])=>{
   const fields = [...body.matchAll(/<label htmlFor="llm-([^"]+)">([^<]+)<\/label>[\s\S]*?<textarea id="llm-\1" value=\{settings\.(\w+)\}([\s\S]*?)\/>/g)]
@@ -45,7 +45,7 @@ const groups = sections.map(([,group,label,body])=>{
   return {group,label,fields}
 })
 const toolGroup = groups.find(group=>group.group==='tools')
-const toolLimit = Number(/value=\{settings\.toolDescriptions\[name\]\}[\s\S]*?maxLength=\{(\d+)\}/.exec(panel)?.[1])
+const toolLimit = Number(/<textarea id=\{.llm-tool-[^>]+?maxLength=\{(\d+)\}/.exec(panel)?.[1])
 assert.ok(single.length && toolGroup && toolLimit && groups.some(g=>g.fields.length),'Review LlmPanel structure')
 const panels = [single[0], ...groups.filter(g=>g!==toolGroup), ...single.slice(1)]
 const defaults = llm.emptyLlmSettings()

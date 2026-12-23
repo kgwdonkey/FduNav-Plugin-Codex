@@ -70,10 +70,14 @@ function connectionStatus() {
   if (launchError) return ['启动未完成']
   if (conflict) return ['设置已变化','其他页面已更改 LLM 连接。请先保留未保存的内容，再刷新。']
   if (paused && !manual) return ['已关闭','已停止检测 Codex。点击「启动连接」或粘贴本机地址可重新使用。']
-  if (!localAddress(address())) {
+  const asleep = client.nativeHelper && managed() && pair.managedByHelper && !settings.enabled &&
+    binding && binding !== 'running' && !helperIsReady()
+  if (!localAddress(address()) || asleep) {
     if (client.nativeHelper) return ['等待启动',helperIsReady() ? '助手已待命，点击「启动连接」完成配对。' :
       client.nativeHelper.bundled && binding !== 'bound' && binding !== 'running' ?
         '首次连接时，FduNav 会请你授权随插件安装的本机助手。' :
+      !client.nativeHelper.bundled && binding === 'unbound' ?
+        '此版 FduNav 使用外置助手。首次请点「绑定外置助手」，选择解压包内的 fdunav-codex-helper.cjs。' :
       '点击「启动连接」即可连接本机 Codex。']
     return ['等待启动','首次使用请解压插件包，双击 ' + helper + ' 并保持助手运行。也可双击 ' + launcher + ' 直接启动。']
   }
@@ -192,12 +196,15 @@ function renderModes(warning) {
 
 function render() {
   const available = !!settings && !busy && !conflict && (!paused || manual)
-  const paired = localAddress(address())
+  const stale = managed() && pair.managedByHelper && (health?.state === 'offline' ||
+    health?.state === 'mismatch' || (client?.nativeHelper && binding && binding !== 'running' &&
+    !helperIsReady() && (!settings.enabled || launchError)))
+  const paired = !stale && localAddress(address())
   const [status,note,usable] = connectionStatus()
   const ready = status === '已连接'
   const chosen = !!modelField.value && !modelField.selectedOptions[0]?.disabled
   const valid = paired && chosen && (!settings?.hasApiKey || clear.checked)
-  const dir = managed() && pair.workspace
+  const dir = paired && managed() && pair.workspace
   el('state').textContent = provider.name + ' · ' + status
   el('state').dataset.online = String(ready)
   const info = el('connection-note')
@@ -224,9 +231,9 @@ function render() {
   el('start').disabled = !!busy || !client || !settings || !!running
   el('start').textContent = busy === 'start' ? '启动中…' : running ? '已启动' : '启动连接'
   el('bind-external').hidden = !client?.nativeHelper || client.nativeHelper.bundled ||
-    !launchError || binding !== 'unbound' || !!running
+    binding !== 'unbound' || helperIsReady() || !!running || !!busy
   el('bind-external').disabled = !!busy
-  el('stop-codex').hidden = paused || !(pair || effective() === 'codex' || health?.models)
+  el('stop-codex').hidden = paused || !((pair && !stale) || effective() === 'codex' || health?.models)
   el('stop-codex').disabled = !!busy || conflict
   el('form').setAttribute('aria-busy',String(!!busy))
   el('refresh').disabled = el('settings').disabled = !!busy || !client
@@ -470,6 +477,8 @@ async function startSession(external) {
     launchNote = '正在启动连接程序并检查模型…'
     render()
   })
+  helperReady = Date.now()
+  if (native?.bundled) binding = 'running'
   const latest = await client.llm('get').catch(() => { throw Error('无法读取 LLM 设置，请刷新。') })
   if (codexConfigured(latest,pair,verified)) verified = latest.baseUrl
   preferPair = true

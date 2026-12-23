@@ -657,6 +657,8 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     assert page.evaluate('!hostEvents.length && !pings.length && !launches.length')
     get('mode-codex').click()
     page.wait_for_function('pings.length===1')
+    expect(get('bind-external')).to_be_visible()
+    assert page.evaluate("!hostEvents.some(x=>x.args[0]==='wake') && !launches.length")
     get('start').click()
     page.wait_for_timeout(650)
     assert page.evaluate("pings.length===1 && !hostEvents.some(x=>x.args[0]==='wake') && !launches.length")
@@ -688,6 +690,17 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     expect(get('connection-note')).to_contain_text('已取消唤醒')
     assert page.evaluate("hostEvents.filter(x=>x.args[0]==='wake').length===1 && !launches.length")
 
+    page.goto('https://host.invalid/')
+    frame=page.frames[-1]
+    expect_mode('off','off')
+    page.evaluate("store['desktop-v1']=pair")
+    get('refresh').click()
+    get('mode-codex').click()
+    expect(get('state')).to_contain_text('等待启动')
+    expect(get('stop-codex')).to_be_hidden()
+    expect(get('test')).to_be_disabled()
+    assert page.evaluate("!hostEvents.some(x=>x.args[0]==='wake') && !launches.length")
+
     page.add_init_script('window.bundled=true')
     page.goto('https://host.invalid/')
     frame=page.frames[-1]
@@ -710,6 +723,7 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     page.evaluate('reply()')
     expect(get('state')).to_contain_text('已配对')
     assert page.evaluate("calls.every(x=>x.method==='llm.get')")
+    frame.evaluate("n=>{const now=Date.now; Date.now=()=>now()+n}",17000)
     page.evaluate("window.wakeResult={ok:false,code:'cancelled',error:pair.address}")
     get('start').click()
     expect(get('connection-note')).to_contain_text('已取消唤醒')

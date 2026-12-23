@@ -138,6 +138,8 @@ test('real plugin RPC, settings, model list, connection test, summary, daily, SS
   let enabled = false
   const service = registerLlmHandlers({
     getLlmSettings: () => database, saveLlmSettings: value => { database = value },
+    activeLlmProfileId: () => 'demo',
+    listLlmProfiles: () => ({activeProfileId:'demo',profiles:[{id:'demo',name:'示例'}]}),
     getLlmEnabled: () => enabled, setLlmEnabled: value => { enabled = value }
   }, (name, handler) => handlers.set(name, handler))
   const llm = Object.fromEntries(['get', 'setEnabled', 'test', 'models', 'save'].map(name =>

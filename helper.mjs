@@ -291,11 +291,21 @@ async function main() {
   const stop = () => controller.abort()
   const release = lock(path, stop)
   if (!release) return console.log('此 FduNav 的 Codex 助手已在运行。')
+  const parent = process.ppid
+  const monitor = process.versions.electron && process.env.FDUNAV_USER_DATA_DIR && parent > 1
+    ? setInterval(() => {
+        if (process.ppid !== parent) return stop()
+        try { process.kill(parent, 0) } catch (error) {
+          if (error.code === 'ESRCH') stop()
+        }
+      }, 2000).unref()
+    : undefined
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.once(name, stop)
   if (process.argv.includes('--stop-on-eof')) process.stdin.once('end', stop).resume()
   try {
     await waitForRequests(file, controller.signal)
   } finally {
+    clearInterval(monitor)
     if (process.argv.includes('--stop-on-eof')) process.stdin.pause()
     release()
   }
