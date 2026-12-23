@@ -50,6 +50,12 @@ let readEdits, watcher
 const actual = () => conflict ? observed : settings
 const effective = () => effectiveMode(actual(),pair,verified)
 const panel = () => preview || effective()
+const panelKey = () => client.widget ? 'widget-panel-v1' : 'settings-panel-v1'
+function rememberPanel() {
+  if (client.mobile) return
+  // Only remember the tab, never any draft, local endpoint or permission to replace a key.
+  void client.write(panelKey(),{selected:panel(),active:effective()}).catch(() => {})
+}
 const address = () => {
   if (manual) return addressField.value.trim()
   if (!preferPair && !settings?.hasApiKey && localAddress(settings?.baseUrl)) return settings.baseUrl
@@ -109,6 +115,8 @@ function connectionStatus() {
   if (health.state === 'legacy') return ['旧版连接','已读取模型，旧版连接程序无法确认 Codex 桌面端状态。', !!active]
   if (health.state === 'cli-only') return ['桌面端已退出','仅 CLI 可用。重新打开 Codex 桌面端后会自动检测。', !!active]
   if (health.state === 'desktop-unknown') return ['桌面端状态未知','独立 CLI 可用。', !!active]
+  if (!active && settings.hasApiKey && !clear.checked) return ['已配对',
+    'Codex 尚未启用。要保留原密钥，请先在原版 LLM 设置中切换到单独的无密钥配置。']
   if (!active) return ['已配对',settings.baseUrl || settings.hasApiKey ?
     '全局 LLM 仍使用原配置。切换会中断正在进行的模型请求。' : '点击「启用」可测试并接入全局 LLM。']
   return ['已连接','',true]
@@ -166,11 +174,13 @@ function renderModes(warning) {
   }
   const summary = el('effective')
   if (current) {
-    const description = active === 'codex' ? '当前使用 Codex' : !current.baseUrl ? '全局 LLM 已启用，尚未配置接口' :
-      current.hasApiKey ? '当前使用自己的 API Key' : '当前使用自定义接口'
+    const description = active === 'codex' ? 'Codex' : !current.baseUrl ? '尚未配置接口' :
+      current.hasApiKey ? '自有 API' : '自定义接口'
+    const viewing = selected === active ? '' :
+      ({api:'API 设置',codex:'Codex 设置',off:'关闭选项'})[selected] + ' · '
     summary.dataset.mode = active
-    summary.textContent = active === 'off' ? '当前已关闭全局 LLM' :
-      description + (current.model ? ' · ' + provider.label(current.model) : '')
+    summary.textContent = viewing + (active === 'off' ? '全局 LLM 已关闭' :
+      '全局生效中 · ' + description + (current.model ? ' · ' + provider.label(current.model) : ''))
   }
   const alerts = el('mode-notice')
   alerts.textContent = (selected !== 'codex' && warning) || notice || ''
@@ -340,12 +350,17 @@ function adopt(next, nextPair, overwrite = false) {
 function refresh() {
   return run('refresh', async () => {
     if (client.mobile) return adopt(await client.llm('get'),null,true)
-    const [next,info] = await Promise.all([client.llm('get'),client.read(bridgeKey)])
+    const [next,info,view] = await Promise.all([
+      client.llm('get'),client.read(bridgeKey),settings ? null : client.read(panelKey()).catch(() => null)
+    ])
     const control = await readControl(client,next.baseUrl)
     paused = control.paused
     controlDirty = false
     verified = control.verified
     adopt(next,provider.parsePair(info),true)
+    if (view?.active === effective() && modes.includes(view.selected)) {
+      preview = view.selected === view.active ? '' : view.selected
+    }
   })
 }
 
@@ -396,6 +411,7 @@ for (const mode of modes) {
     if (busy || mode === panel()) return
     revision++
     preview = mode
+    rememberPanel()
     discard = launchNote = notice = ''
     launchError = noticeError = clear.checked = false
     resetHealth()
@@ -417,6 +433,7 @@ function changeMode(action, control = action) {
     preview = control === 'llm-enable' ? 'codex' : ''
     preferPair = false
     adopt(next,pair,true)
+    rememberPanel()
     if (action !== 'stop-codex') {
       if (known && !pair) await persistControl()
       return
@@ -512,6 +529,7 @@ async function save() {
       await persistControl()
     }
     populate()
+    rememberPanel()
     message(unchangedConnection ? '已保存。' : '已保存全局模型 ' + provider.label(settings.model) + '。')
   })
 }
