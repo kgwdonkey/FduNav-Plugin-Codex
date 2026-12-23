@@ -53,6 +53,7 @@
       </dl>
       <p id="api-note"><button id="configure-api" type="button" disabled>打开原版设置</button>，填写或修改接口地址、API Key 和模型。密钥由 FduNav 保存。</p>
       <button id="restore-api" type="button" class="primary-button" hidden>启用已保存的 API 配置</button>
+      <button id="return-previous" type="button" class="primary-button" hidden>恢复接管前的配置</button>
     </section>
     <section id="panel-off" class="mode-panel" aria-labelledby="mode-off" hidden>
       <h3 class="llm-section-heading" id="off-heading">关闭 LLM</h3>
@@ -70,10 +71,20 @@
         </div>
       </div>
       <p id="connection-note" role="status" aria-live="polite" hidden></p>
+      <div id="global-option" hidden>
+        <div>
+          <label for="takeover" id="takeover-label">接管全局 LLM</label>
+          <p id="takeover-note"></p>
+        </div>
+        <button type="button" id="takeover" role="switch" class="llm-switch" aria-checked="true"
+                aria-labelledby="takeover-label" aria-describedby="takeover-note" disabled>
+          <span class="llm-switch-track" aria-hidden="true"><span></span></span>
+        </button>
+      </div>
     </section>
     <form class="llm-panel" id="form" aria-busy="true">
       <h3 id="heading" class="llm-section-heading">常规</h3>
-      <div class="llm-field llm-enable-field">
+      <div class="llm-field llm-enable-field" id="legacy-enable">
         <label id="llm-enable-label" for="llm-enable">启用</label>
         <button id="llm-enable" type="button" role="switch" class="llm-switch" aria-checked="false"
                 aria-labelledby="llm-enable-label" aria-describedby="privacy" disabled>

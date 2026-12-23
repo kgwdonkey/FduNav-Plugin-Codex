@@ -55,6 +55,22 @@ function attach(target,widget=false) {
       else if (widget && method==='open' && args==='settings.llm') window.route=args
       else throw Error('invalid settings action')
     }
+    else if (r.method==='helperLlm') {
+      if (!window.scoped) throw Error('unexpected helper LLM request')
+      if (method==='activate') {
+        if(args.baseUrl!==pair.address || args.model!=='gpt-6.1-terra' || Object.keys(args).length!==2) throw Error('unexpected target')
+        if (window.failSwitch) {
+          channel.port1.postMessage({type:'result',id:r.id,ok:false,value:'模拟测试失败'})
+          return
+        }
+        window.previous=settings
+        settings={...settings,...args,enabled:true,hasApiKey:false}
+      } else if (method==='restore') {
+        if(window.previous) settings=window.previous
+        window.previous=null
+      } else if (method!=='status') throw Error('unexpected helper LLM action')
+      value=!!window.previous
+    }
     else if (r.method==='widgets') {
       if (!widget) throw Error('unexpected widget action')
       widgetEvents.push({method,args})
@@ -132,7 +148,7 @@ function attach(target,widget=false) {
   }
   target.contentWindow.postMessage({type:'fdunav:connect',apiVersion:1,pluginId:'local.fdunav.codex',
     surface:widget?'widget.codex-settings':'settings.llm',state:widget?{widget:widgetState}:{},
-    capabilities:window.useNative?{settings:true,nativeHelper:true,nativeHelperPackage:window.bundled===true}:undefined},'*',[channel.port2])
+    capabilities:window.useNative?{settings:true,nativeHelper:true,nativeHelperPackage:window.bundled===true,helperLlm:window.scoped===true}:undefined},'*',[channel.port2])
 }
 iframe.onload = () => attach(iframe)
 window.addWidget = () => {
@@ -790,8 +806,50 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     page.wait_for_function("window.route==='settings.llm'")
     assert page.evaluate("hostEvents.some(x=>x.method==='settings' && x.args[0]==='open')")
     assert not page.evaluate('window.native')
+    page.add_init_script('window.scoped=true;window.alreadyRunning=true')
+    page.goto('https://host.invalid/')
+    frame=page.frames[-1]
+    expect_mode('off','off')
+    page.evaluate('settings.enabled=true')
+    get('refresh').click()
+    expect_mode('api','api')
+    saved_api=page.evaluate('settings')
+    get('mode-codex').click()
+    expect(get('takeover')).to_have_attribute('aria-checked','true')
+    expect(get('legacy-enable')).to_be_hidden()
+    expect(get('keyWarning')).to_be_hidden()
+    expect(get('start')).to_have_text('启动并接管')
+    assert not page.evaluate("launches.length || hostEvents.some(x=>x.args[0]==='wake')")
+    get('takeover').click()
+    expect(get('takeover')).to_have_attribute('aria-checked','false')
+    reopen_settings()
+    expect(get('takeover')).to_have_attribute('aria-checked','false')
+    get('start').click()
+    page.wait_for_function('launches.length===1')
+    page.evaluate('reply()')
+    expect(get('state')).to_contain_text('已配对')
+    assert page.evaluate('settings')==saved_api
+    page.evaluate('window.failSwitch=true')
+    get('takeover').click()
+    page.wait_for_function('launches.length===2')
+    page.evaluate('reply()')
+    expect(get('mode-notice')).to_contain_text('模拟测试失败')
+    assert page.evaluate('settings')==saved_api
+    page.evaluate('window.failSwitch=false')
+    get('start').click()
+    page.wait_for_function('launches.length===3')
+    page.evaluate('reply()')
+    expect(get('state')).to_contain_text('已接管全局 LLM')
+    expect_mode('codex','codex')
+    reopen_settings()
+    expect(get('state')).to_contain_text('已接管全局 LLM')
+    get('mode-api').click()
+    get('return-previous').click()
+    expect_mode('api','api')
+    assert page.evaluate('settings')==saved_api
+    assert page.evaluate("calls.every(x=>x.method!=='llm.save' && x.method!=='llm.setEnabled')")
     assert not failures, failures
-    print('UI: API Key, Codex and off modes, explicit activation, restore, stop, pairing, health, model failures, workspace, prompt edits and original settings access passed.')
+    print('UI: takeover default, opt-out, failure, recovery, persistence, API Key, Codex and off modes, pairing, model tests and original settings access passed.')
     if reference:
         print(f'Native LlmPanel.tsx: {compare_count} control comparisons (collapsed and expanded, 7 viewport/theme combinations plus parent theme override) passed. API key palette intentionally disabled.')
     browser.close()

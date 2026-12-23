@@ -8,6 +8,9 @@ const el = id => document.getElementById(id)
 const addressField = el('llm-base-url')
 const modelField = el('llm-model')
 const toggle = el('llm-enable')
+const takeover = el('takeover')
+const takeoverKey = 'takeover-v1'
+let automatic = true, ownsGlobal = false, applying = false
 const clear = el('clear')
 const limit = el('llm-response-limit')
 const workspace = disclosure('workspace','工作区')
@@ -54,7 +57,9 @@ const panelKey = () => client.widget ? 'widget-panel-v1' : 'settings-panel-v1'
 function rememberPanel() {
   if (client.mobile) return
   // Only remember the tab, never any draft, local endpoint or permission to replace a key.
-  void client.write(panelKey(),{selected:panel(),active:effective()}).catch(() => {})
+  const view = {selected:panel(),active:effective()}
+  if (ownsGlobal) view.helper = true
+  void client.write(panelKey(),view).catch(() => {})
 }
 const address = () => {
   if (manual) return addressField.value.trim()
@@ -71,6 +76,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve,ms))
 
 function connectionStatus() {
   if (!settings) return ['读取中…']
+  if (applying) return ['正在测试模型…']
   if (busy === 'start') return ['启动中…']
   if (busy === 'stop-codex') return ['正在关闭…']
   if (launchError) return ['启动未完成']
@@ -87,9 +93,10 @@ function connectionStatus() {
       '点击「启动连接」即可连接本机 Codex。']
     return ['等待启动','首次使用请解压插件包，双击 ' + helper + ' 并保持助手运行。也可双击 ' + launcher + ' 直接启动。']
   }
+  if (client.helperLlm && !settings.enabled && managed() && binding && binding !== 'running' && !helperIsReady()) return ['等待启动']
   if (!settings.enabled) return [
     settings.baseUrl === address() ? '已关闭' : managed() ? '已配对' : '待验证',
-    '全局 LLM 已关闭。点击「启用」会测试模型并切换连接。'
+    client.helperLlm ? '全局 LLM 已关闭。' : '全局 LLM 已关闭。点击「启用」会测试模型并切换连接。'
   ]
   if (health?.until && Date.now() >= health.until) return ['待验证']
   switch (health?.state) {
@@ -115,6 +122,8 @@ function connectionStatus() {
   if (health.state === 'legacy') return ['旧版连接','已读取模型，旧版连接程序无法确认 Codex 桌面端状态。', !!active]
   if (health.state === 'cli-only') return ['桌面端已退出','仅 CLI 可用。重新打开 Codex 桌面端后会自动检测。', !!active]
   if (health.state === 'desktop-unknown') return ['桌面端状态未知','独立 CLI 可用。', !!active]
+  if (client.helperLlm && !active) return ['已配对']
+  if (client.helperLlm && ownsGlobal && active) return ['已接管全局 LLM','',true]
   if (!active && settings.hasApiKey && !clear.checked) return ['已配对',
     'Codex 尚未启用。要保留原密钥，请先在原版 LLM 设置中切换到单独的无密钥配置。']
   if (!active) return ['已配对',settings.baseUrl || settings.hasApiKey ?
@@ -179,8 +188,10 @@ function renderModes(warning) {
     const viewing = selected === active ? '' :
       ({api:'API 设置',codex:'Codex 设置',off:'关闭选项'})[selected] + ' · '
     summary.dataset.mode = active
-    summary.textContent = viewing + (active === 'off' ? '全局 LLM 已关闭' :
-      '全局生效中 · ' + description + (current.model ? ' · ' + provider.label(current.model) : ''))
+    summary.textContent = client?.helperLlm ? (active === 'off' ? '全局 LLM 已关闭' :
+      '当前全局模型 · ' + description + (current.model ? ' · ' + provider.label(current.model) : '')) :
+      viewing + (active === 'off' ? '全局 LLM 已关闭' :
+        '全局生效中 · ' + description + (current.model ? ' · ' + provider.label(current.model) : ''))
   }
   const alerts = el('mode-notice')
   alerts.textContent = (selected !== 'codex' && warning) || notice || ''
@@ -188,8 +199,10 @@ function renderModes(warning) {
   alerts.setAttribute('role',noticeError ? 'alert' : 'status')
   if (!current) return
   const saved = !codexConfigured(current,pair,verified) && current.baseUrl && current.model
-  el('api-model').textContent = saved || '尚未配置'
-  el('api-key-state').textContent = current.hasApiKey ? '已保存' : '未保存'
+  el('api-model').textContent = saved || (ownsGlobal ? '原配置已保留' : '尚未配置')
+  el('api-key-state').textContent = ownsGlobal ? '未改动' : current.hasApiKey ? '已保存' : '未保存'
+  el('return-previous').hidden = !ownsGlobal
+  el('return-previous').disabled = !!busy
   el('configure-api').disabled = !!busy || !client
   el('configure-api').textContent = client.widget ? '前往主窗口配置' :
     discard === 'original' && !client.showOriginal ? '前往插件管理' : '打开原版设置'
@@ -204,6 +217,28 @@ function renderModes(warning) {
   el('disable-llm').disabled = !!busy
 }
 
+function renderTakeover(running,available,chosen) {
+  const supported = !!client?.helperLlm
+  el('global-option').hidden = !supported
+  el('legacy-enable').hidden = supported
+  if (!supported) return
+  takeover.setAttribute('aria-checked',String(automatic))
+  takeover.disabled = !!busy || !settings || conflict
+  el('takeover-note').textContent = ownsGlobal ?
+    '聊天、摘要和日报正在使用 Codex。关闭接管即可恢复原配置。' :
+    !automatic ? '仅连接 Codex，不改变全局模型。' :
+    '测试成功后，聊天、摘要和日报将使用 Codex 并发送至 OpenAI。原配置和密钥会保留。'
+  el('stop-codex').textContent = '停止连接'
+  const canSwitch = automatic && !ownsGlobal && !manual
+  el('start').disabled = !!busy || !settings || conflict || (running && (!canSwitch || !chosen))
+  el('start').textContent = applying ? '正在测试…' : busy === 'start' ? '启动中…' :
+    running ? canSwitch ? '测试并接管' : ownsGlobal ? '已接管' : '已启动' : canSwitch ? '启动并接管' : '启动连接'
+  el('save').hidden = !ownsGlobal
+  el('save').disabled = !ownsGlobal || !available || !chosen || !bound()
+  el('privacy').textContent = ownsGlobal ? '保存会更新当前 Codex 配置。' :
+    '测试连接只发送测试提示词，不会切换全局模型。'
+}
+
 function render() {
   const available = !!settings && !busy && !conflict && (!paused || manual)
   const stale = managed() && pair.managedByHelper && (health?.state === 'offline' ||
@@ -211,7 +246,7 @@ function render() {
     !helperIsReady() && (!settings.enabled || launchError)))
   const paired = !stale && localAddress(address())
   const [status,note,usable] = connectionStatus()
-  const ready = status === '已连接'
+  const ready = status === '已连接' || status === '已接管全局 LLM'
   const chosen = !!modelField.value && !modelField.selectedOptions[0]?.disabled
   const valid = paired && chosen && (!settings?.hasApiKey || clear.checked)
   const dir = paired && managed() && pair.workspace
@@ -255,7 +290,7 @@ function render() {
   toggle.setAttribute('aria-checked', String(!!bound()))
   toggle.disabled = !available || (!bound() && !valid)
   toggle.title = bound() ? '关闭全局 LLM' : '测试并启用 ' + provider.name
-  el('keyWarning').hidden = !settings?.hasApiKey || !paired
+  el('keyWarning').hidden = !!client?.helperLlm || !settings?.hasApiKey || !paired
   el('models').disabled = !available || !paired || !settings.enabled
   el('models').textContent = busy === 'models' ? '获取中…' : '获取模型'
   el('test').disabled = !available || !paired || !chosen || !settings.enabled
@@ -272,6 +307,7 @@ function render() {
   el('privacy').textContent = !paired ? '启动后自动配对，无需填写密钥或指定工作区。' :
     ready ? '聊天、通知摘要、日报和已授权插件共用此连接。模型请求会发送至 ' + provider.recipient + '。' :
       '启用或保存会测试并切换全局 LLM，使用少量额度。聊天、邮件和通知等内容可能发送至 ' + provider.recipient + '。'
+  renderTakeover(running,available,chosen)
 }
 
 async function run(action, work) {
@@ -351,18 +387,51 @@ function refresh() {
   return run('refresh', async () => {
     if (client.mobile) return adopt(await client.llm('get'),null,true)
     const [next,info,view] = await Promise.all([
-      client.llm('get'),client.read(bridgeKey),settings ? null : client.read(panelKey()).catch(() => null)
+      client.llm('get'),client.read(bridgeKey),settings ? null : client.read(panelKey()).catch(() => null),syncTakeover()
     ])
     const control = await readControl(client,next.baseUrl)
     paused = control.paused
     controlDirty = false
     verified = control.verified
     adopt(next,provider.parsePair(info),true)
-    if (view?.active === effective() && modes.includes(view.selected)) {
+    if (client.helperLlm && view?.helper === true && view.selected === 'codex') preview = 'codex'
+    else if (view?.active === effective() && modes.includes(view.selected)) {
       preview = view.selected === view.active ? '' : view.selected
     }
   })
 }
+
+async function syncTakeover() {
+  if (!client.helperLlm) return
+  const [active,preference] = await Promise.all([client.helperLlm.status(),client.read(takeoverKey)])
+  ownsGlobal = active === true
+  automatic = ownsGlobal || preference == null || preference === true
+}
+
+async function restoreGlobal() {
+  await client.helperLlm.restore()
+  ownsGlobal = false
+  const latest = await client.llm('get')
+  adopt(latest,pair,true)
+  rememberPanel()
+  return latest
+}
+
+function setTakeover(enabled,back = false) {
+  if (!client.helperLlm || !mayLeave('takeover')) return
+  return run('takeover', async () => {
+    if (!enabled && await client.helperLlm.status()) {
+      preview = back ? '' : 'codex'
+      await restoreGlobal()
+      notice = '已恢复接管前的全局配置。'
+    }
+    await client.write(takeoverKey,enabled)
+    automatic = enabled
+    if (enabled && managed() && !paused && !ownsGlobal && health?.models) await startSession(false)
+  })
+}
+takeover.onclick = () => setTakeover(!automatic)
+el('return-previous').onclick = () => setTakeover(false,true)
 
 async function persistControl() {
   try {
@@ -428,7 +497,9 @@ function changeMode(action, control = action) {
     const original = actual()
     const known = codexConfigured(original,pair,verified)
     const target = managed() ? pair : null
-    const next = await changeService(client,original,action,pair,verified)
+    const next = action === 'stop-codex' && client.helperLlm && await client.helperLlm.status() ?
+      await restoreGlobal() : await changeService(client,original,action,pair,verified)
+    if (client.helperLlm) await syncTakeover()
     if (known) verified = original.baseUrl
     preview = control === 'llm-enable' ? 'codex' : ''
     preferPair = false
@@ -463,7 +534,8 @@ function startConnection(external) {
 
 async function startSession(external) {
   const native = client.nativeHelper
-  const valid = () => !closing && widgetActive && busy === 'start'
+  const take = !!client.helperLlm && automatic && !manual && !external
+  const valid = () => !closing && widgetActive && (busy === 'start' || busy === 'takeover')
   let ready = helperIsReady()
   if (native && !native.bundled && !external && !ready) {
     const state = await native.status().catch(() => null)
@@ -480,7 +552,7 @@ async function startSession(external) {
   probeId++
   standbyCheck = undefined
   helperReady = 0
-  if (native && !ready && (native.bundled || external || binding === 'bound' || binding === 'running')) {
+  if (native && (take || !ready) && (native.bundled || external || binding === 'bound' || binding === 'running')) {
     launchNote = '正在通过 FduNav 唤醒助手…'
     render()
     await wakeHelper(client,valid,() => {
@@ -505,9 +577,37 @@ async function startSession(external) {
   }
   adopt(latest,nextPair)
   launchNote = manual ? '已收到新配对。当前手动地址未变，清空地址即可使用自动配对。' : ''
+  if (!take || !valid()) return
+  try {
+    const model = modelField.value
+    if (conflict || !nextPair.managedByHelper || !nextPair.models.includes(model)) {
+      throw Error('请确认当前设置并选择可用的模型。')
+    }
+    applying = true
+    launchNote = '正在测试 ' + provider.label(model) + '，通过后自动接管全局 LLM…'
+    render()
+    const current = provider.parsePair(await client.read(bridgeKey))
+    if (!valid() || document.hidden || current?.session !== nextPair.session || current.address !== nextPair.address ||
+        await client.read(takeoverKey) === false) throw Error('配对或接管偏好已变化。')
+    if (!await client.helperLlm.activate(current.address,model)) throw Error('未能切换配置。')
+    ownsGlobal = true
+    verified = current.address
+    preferPair = false
+    await persistControl()
+    adopt(await client.llm('get'),current,true)
+    rememberPanel()
+    launchNote = ''
+  } catch (error) {
+    launchNote = ''
+    notice = '已配对，未接管全局 LLM。' + error.message
+    noticeError = true
+  } finally {
+    applying = false
+  }
 }
 
 async function save() {
+  if (client.helperLlm && (!ownsGlobal || !bound() || settings.hasApiKey)) return
   if (!el('form').reportValidity()) return
   const current = widgetRevision
   function check() {
@@ -685,6 +785,12 @@ async function observe(force = false) {
         render()
       }
       return
+    }
+    if (client.helperLlm) {
+      const previous = ownsGlobal, preference = automatic
+      await syncTakeover()
+      if (!valid()) return
+      if (previous !== ownsGlobal || preference !== automatic) render()
     }
     if (!force && panel() !== 'codex' && sameConnection(next) && !conflict) return
     const [info,control] = await Promise.all([client.read(bridgeKey),readControl(client,next.baseUrl)])

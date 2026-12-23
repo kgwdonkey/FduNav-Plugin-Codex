@@ -16,6 +16,7 @@ import { installPage, publishPair } from '../bridge/desktop.mjs'
 import { connect, id, draft, apply, bridgeKey, activate } from '../fdunav.mjs'
 import { createBridge } from '../bridge/http.mjs'
 import { mockCodex, pairing } from './mock.mjs'
+import { createServer } from 'node:http'
 
 const terra = provider.preferredModel
 if (!process.env.FDUNAV_ROOT) throw Error('请将 FDUNAV_ROOT 设为 FduNav-Desktop 的源码目录。')
@@ -57,6 +58,70 @@ const { parseSummaryOutput } = await import(root + 'main/notice-summary.ts')
 const { parseExtraction } = await import(root + 'shared/daily-report.ts')
 const { emptyLlmSettings } = await import(root + 'shared/llm.ts')
 const { configuredChatTools } = await import(root + 'main/chat-tools.ts')
+
+test('helper LLM preserves profiles, restores the prior state and rejects failed or stale switches', async t => {
+  const { AppDatabase } = await import(root + 'main/database.ts')
+  const { LlmSettingsService } = await import(root + 'main/llm-settings.ts')
+  if (!LlmSettingsService.prototype.prepareHelperLlm) return t.skip('host has no scoped helper LLM')
+  const db = new AppDatabase(':memory:')
+  t.after(()=>db.close())
+  const service = new LlmSettingsService(db,{})
+  let reject = false, beforeReply = ()=>{}
+  const server = createServer((req,res)=>{
+    assert.equal(req.headers.authorization,undefined)
+    assert.equal(req.url,'/v1/chat/completions')
+    let body=''
+    req.on('data',chunk=>{body+=chunk})
+    req.on('end',()=>{
+      assert.deepEqual(JSON.parse(body).messages,[{role:'user',content:'Reply with only OK.'}])
+      beforeReply()
+      res.writeHead(reject ? 400 : 200,{'Content-Type':'application/json'})
+      res.end(JSON.stringify({choices:[{message:{content:'OK'}}]}))
+    })
+  })
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const url = 'http://127.0.0.1:'+server.address().port+'/v1'
+  const attempt = () => service.prepareHelperLlm(id,'Codex')(url,terra,()=>true)
+  const original = {...emptyLlmSettings(),baseUrl:'https://example.invalid/v1',model:'first',
+    encryptedApiKey:new Uint8Array([17,11,31]),connectionTestPrompt:'Do not send the old test prompt'}
+  db.saveLlmSettings(original,null,'First')
+  const previous = db.activeLlmProfileId()
+  const initial = db.getLlmSettings()
+  assert.equal(service.get().enabled,false)
+  reject=true
+  await assert.rejects(attempt())
+  assert.equal(db.listLlmProfiles().profiles.length,1)
+  assert.equal(service.get().enabled,false)
+  reject=false
+  await attempt()
+  assert.equal(db.listLlmProfiles().profiles.length,2)
+  const own=db.activeLlmProfileId()
+  assert.notEqual(own,previous)
+  assert.equal(service.get().enabled,true)
+  assert.equal(service.get().hasApiKey,false)
+  assert.equal(service.get().model,terra)
+  assert.deepEqual(db.getLlmSettings(previous),initial)
+  service.releaseHelperLlm('other.plugin')
+  assert.equal(db.activeLlmProfileId(),own)
+  service.releaseHelperLlm(id)
+  assert.deepEqual(db.getLlmSettings(),initial)
+  assert.equal(service.get().enabled,false)
+  beforeReply=()=>service.setEnabled(true)
+  await assert.rejects(attempt(),/变化/)
+  assert.equal(db.activeLlmProfileId(),previous)
+  assert.equal(service.get().enabled,true)
+  beforeReply=()=>{}
+  await attempt()
+  assert.equal(db.activeLlmProfileId(),own)
+  assert.equal(db.listLlmProfiles().profiles.length,2)
+  service.activateProfile(previous)
+  service.releaseHelperLlm(id)
+  assert.equal(service.ownsHelperLlm(id),false)
+  assert.deepEqual(db.getLlmSettings(),initial)
+  assert.equal(service.get().enabled,true)
+})
 
 async function install(t) {
   const dir = await mkdtemp(join(tmpdir(), 'fdunav-install-'))

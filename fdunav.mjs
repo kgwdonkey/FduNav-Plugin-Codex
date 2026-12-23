@@ -97,6 +97,11 @@ export function connect(window = globalThis.window) {
       port.postMessage({ type: 'signal', name: 'ready' })
       resolve({
         mobile,
+        helperLlm: helper && message.capabilities?.nativeHelperPackage === true && message.capabilities?.helperLlm === true ? {
+          status: () => request('helperLlm',['status']),
+          activate: (baseUrl,model) => request('helperLlm',['activate',{baseUrl,model}]),
+          restore: () => request('helperLlm',['restore'])
+        } : null,
         nativeHelper: helper ? {
           bundled: message.capabilities?.nativeHelperPackage === true,
           status: () => request('nativeHelper',['status'],3000),

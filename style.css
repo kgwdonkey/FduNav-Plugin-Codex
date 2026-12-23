@@ -64,6 +64,16 @@ body.widget main {
   line-height: var(--line-height-normal); overflow-wrap: anywhere;
 }
 #connection-note[role=alert] { color: var(--color-danger) }
+#global-option {
+  display: flex; justify-content: space-between; align-items: center; gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+#takeover-label { font-weight: var(--font-weight-medium) }
+#takeover-note {
+  color: var(--color-text-secondary); font-size: var(--font-size-sm); line-height: 1.5;
+  margin: var(--space-1) 0 0; overflow-wrap: anywhere;
+}
+#takeover { flex: none }
 @media (max-width: 480px) {
   .mode-options { grid-template-columns: 1fr }
   .connector .connector-actions { width: 100% }
