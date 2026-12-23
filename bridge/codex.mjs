@@ -1,7 +1,7 @@
 import { provider, version } from '../profile.mjs'
 import { spawn, execFileSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
-import { join, delimiter, isAbsolute, win32 } from 'node:path'
+import { delimiter, isAbsolute, win32 } from 'node:path'
 import { createInterface } from 'node:readline'
 import { BridgeError, defaultModel, modelPattern, instructions, toolCall, formatUsage } from './protocol.mjs'
 import { codexPackage, storeWindow } from './health.mjs'
@@ -22,7 +22,7 @@ const overrides = [
 function cliEnv() {
   const env = { ...process.env }
   for (const key of Object.keys(env)) {
-    if (/^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|OPENAI_API_BASE)$/i.test(key)) delete env[key]
+    if (/^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|OPENAI_API_BASE|OSC7577_TOKEN|PROGRAM_RESUME_TOKEN)$/i.test(key)) delete env[key]
   }
   return env
 }
@@ -63,7 +63,26 @@ export function storeCli(discover = storeWindow, canonical = realpathSync.native
 
 const bundled = storeCli()
 
-// Avoid shell invocation, including the Windows npm .cmd shim.
+// The npm JS launcher starts a second, visible Windows console. Resolve its native CLI directly.
+export function windowsCli(dirs, arch = process.arch, exists = existsSync) {
+  const target = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+  const pkg = arch === 'arm64' ? 'codex-win32-arm64' : 'codex-win32-x64'
+  for (const dir of dirs) {
+    if (!win32.isAbsolute(dir)) continue
+    const exe = win32.join(dir, 'codex.exe')
+    if (exists(exe)) return exe
+    const scope = win32.join(dir, 'node_modules', '@openai')
+    const root = win32.join(scope, 'codex')
+    if (!exists(win32.join(root, 'bin', 'codex.js'))) continue
+    for (const base of [win32.join(root, 'node_modules', '@openai', pkg), win32.join(scope, pkg), root]) {
+      for (const bin of ['bin', 'codex']) {
+        const file = win32.join(base, 'vendor', target, bin, 'codex.exe')
+        if (exists(file)) return file
+      }
+    }
+  }
+}
+
 export function executable(onBundle, privateBin) {
   if (process.env.FDUNAV_CODEX_BIN) {
     const path = process.env.FDUNAV_CODEX_BIN
@@ -72,13 +91,8 @@ export function executable(onBundle, privateBin) {
   }
   if (privateBin && existsSync(privateBin)) return [privateBin]
   if (process.platform !== 'win32') return ['codex']
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    if (!isAbsolute(dir)) continue
-    const exe = join(dir, 'codex.exe')
-    if (existsSync(exe)) return [exe]
-    const npm = join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
-    if (existsSync(npm)) return [process.execPath, npm]
-  }
+  const local = windowsCli((process.env.PATH ?? '').split(delimiter))
+  if (local) return [local]
   const file = bundled()
   if (file) {
     onBundle?.()

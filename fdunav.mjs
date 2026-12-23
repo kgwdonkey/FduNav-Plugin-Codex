@@ -75,7 +75,8 @@ export function connect(window = globalThis.window) {
         }
         return new Promise((resolve, reject) => {
           const id = ++next
-          const timer = setTimeout(() => finish(id, false, 'FduNav 请求超时，请重试。'), timeout)
+          const timer = timeout == null ? undefined :
+            setTimeout(() => finish(id, false, 'FduNav 请求超时，请重试。'), timeout)
           pending.set(id, { resolve, reject, timer })
           try { port.postMessage({ type: 'request', id, method, args }) }
           catch { finish(id, false, '无法与 FduNav 通信。') }
@@ -99,7 +100,8 @@ export function connect(window = globalThis.window) {
         nativeHelper: helper ? {
           bundled: message.capabilities?.nativeHelperPackage === true,
           status: () => request('nativeHelper',['status'],3000),
-          wake: () => request('nativeHelper',['wake'])
+          // A native confirmation can stay open until the user decides. Closing the port still cancels it.
+          wake: () => request('nativeHelper',['wake'],null)
         } : null,
         widget: widget ? {
           onState(listener) {

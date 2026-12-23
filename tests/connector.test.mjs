@@ -317,6 +317,32 @@ test('the settings handshake rejects unrelated surfaces and queries the host ser
   assert.equal(peak,1)
 })
 
+test('waiting for user consent cannot time out, but helper status and a closed port still settle', async t => {
+  const parent = {}
+  const {port1,port2} = new MessageChannel()
+  t.after(() => { port1.close(); port2.close() })
+  const client = await connect({parent,location:{protocol:'fdunav-plugin:',hostname:id},
+    addEventListener(_name,accept) {
+      accept({source:parent,data:{type:'fdunav:connect',apiVersion:1,pluginId:id,
+        surface:'settings.llm',capabilities:{nativeHelper:true,nativeHelperPackage:true}},ports:[port2]})
+    },removeEventListener(){}})
+  t.mock.timers.enable({apis:['setTimeout']})
+  const received = () => new Promise(resolve => {
+    port1.onmessage = ({data}) => { if (data.type === 'request') resolve(data) }
+  })
+  const first = received()
+  const result = client.nativeHelper.wake()
+  const msg = await first
+  const timeout = assert.rejects(client.nativeHelper.status(),/超时/)
+  t.mock.timers.tick(300001)
+  await timeout
+  port1.postMessage({type:'result',id:msg.id,ok:true,value:{ok:true,status:'started'}})
+  assert.equal((await result).status,'started')
+  const closing = assert.rejects(client.nativeHelper.wake(),/关闭/)
+  port1.close()
+  await closing
+})
+
 test('widgets must have the exact owner and id, including when shown after the initial handshake', async t => {
   const parent = {}
   const {port1,port2} = new MessageChannel()

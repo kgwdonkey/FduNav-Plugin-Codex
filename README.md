@@ -13,6 +13,8 @@
 
 Windows 登录、启动 FduNav、打开 LLM 设置都不会自动运行本机助手。由 FduNav 启动的助手随主程序完全退出而结束。仅关闭窗口到托盘时，FduNav 进程仍在运行。关闭 Codex 连接后端口释放，助手可在本次 FduNav 会话中继续待命。
 
+在 Windows 上，插件会直接启动已安装的 Codex 原生程序，避免 npm 启动脚本再次打开终端。首次授权在支持该功能的桌面版内完成。可先核对来源和 SHA-256 再决定，等待确认时不会误报启动失败。助手内容更新后需要重新授权。
+
 ### 官方版首次绑定
 
 上游桌面端 `185433f` 支持外置助手。请从[同版本安装包](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.5.0/package.zip)将 `fdunav-codex-helper.cjs` 解压到固定的独立文件夹，点「绑定外置助手」，选择该文件并授权。请勿选择 FduNav 已安装插件目录中的文件。首次授权后，再次启动不需要重复选择。升级或撤销授权后可能需要重新确认。

@@ -6,12 +6,29 @@ import { tmpdir } from 'node:os'
 import { PassThrough } from 'node:stream'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { codexPackage, createHealth, desktopProbe } from '../bridge/health.mjs'
-import { storeCli } from '../bridge/codex.mjs'
+import { storeCli, windowsCli } from '../bridge/codex.mjs'
 import { createBridge } from '../bridge/http.mjs'
 import { BridgeError } from '../bridge/protocol.mjs'
 import { mockCodex, pairing } from './mock.mjs'
 
 const session = 'b66b0503-dfb4-45cc-a655-0123456789AB'
+
+test('Windows uses the native CLI without starting the npm shell or JS shim', () => {
+  const dir = 'C:\\Program Files\\npm'
+  const root = dir + '\\node_modules\\@openai\\codex'
+  const shim = root + '\\bin\\codex.js'
+  for (const [arch,target] of [['x64','x86_64'],['arm64','aarch64']]) {
+    const suffix = '\\vendor\\' + target + '-pc-windows-msvc\\bin\\codex.exe'
+    const nested = root + '\\node_modules\\@openai\\codex-win32-' + arch + suffix
+    const hoisted = root + '-win32-' + arch + suffix
+    for (const path of [nested,hoisted,root+suffix,root+suffix.replace('\\bin\\','\\codex\\')]) {
+      assert.equal(windowsCli([dir],arch,p => p === shim || p === path),path)
+    }
+    assert.equal(windowsCli([dir],arch,p => p === shim || p.endsWith('.cmd')),undefined)
+    assert.equal(windowsCli(['relative',dir,'D:\\CLI'],arch,p => p === shim || p.endsWith('codex.exe')),'C:\\Program Files\\npm\\codex.exe')
+    assert.equal(windowsCli([dir,'D:\\CLI'],arch,p => p === shim || p === 'D:\\CLI\\codex.exe'),'D:\\CLI\\codex.exe')
+  }
+})
 const app = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1209.5187.0_x64__2p2nqsd0c76g0\\app\\'
 const models = ['codex-default', 'mock-model']
 const ready = ['fdunav-health-v1', 'session-' + session, 'desktop-running', 'cli-ready',
