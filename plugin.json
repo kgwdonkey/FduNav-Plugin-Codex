@@ -2,8 +2,8 @@
   "apiVersion": 1,
   "id": "local.fdunav.codex",
   "name": "Codex 连接",
-  "version": "1.6.0",
-  "description": "在设置 → LLM 按需连接本机 Codex。原版可绑定外置助手，支持随包助手与独立配置的增强版可一键接管并恢复原模型。",
+  "version": "1.6.1",
+  "description": "在设置 → LLM 连接 Codex、使用自有 API 或关闭 LLM。原版首次需绑定同版本外置助手，随后可一键唤醒。安装和密钥保留步骤见文档。",
   "nativeHelper": { "entry": "fdunav-codex-helper.cjs" },
   "permissions": [
     "llm",

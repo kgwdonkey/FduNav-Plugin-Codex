@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { installPage, publishPair } from '../bridge/desktop.mjs'
 import { id, manifest, provider, bridgeKey, folderKey } from '../profile.mjs'
-import { launchConnector, stopConnector } from '../connector.mjs'
+import { launchConnector, probeHelper, stopConnector } from '../connector.mjs'
 
 const helper = fileURLToPath(new URL('../helper.mjs', import.meta.url))
 const { launchRequest, launchReply } = provider.storage
@@ -19,6 +19,7 @@ const start = () => ({ action: 'start', nonce: randomUUID(), time: Date.now() })
 const ping = () => ({ action: 'ping', nonce: randomUUID(), time: Date.now() })
 const probeKey = 'launcher-probe-v1', aliveKey = 'launcher-alive-v1'
 const normal = { safeMode: false, installed: [{ manifest, enabled: true }] }
+const previousReleases = ['1.3.1', '1.4.0', '1.4.1', '1.5.0', '1.6.0']
 
 async function until(check, timeout = 6000) {
   const end = Date.now() + timeout
@@ -119,8 +120,8 @@ async function fixture(t) {
     "})"
   ].join('\n'))
   const children = []
-  function run() {
-    const child = spawn(process.execPath, [helper, '--stop-on-eof'], { env, cwd: root, windowsHide: true })
+  function run(entry = helper) {
+    const child = spawn(process.execPath, [entry, '--stop-on-eof'], { env, cwd: root, windowsHide: true })
     let output = ''
     child.stdout.on('data', chunk => { output += chunk })
     child.stderr.on('data', chunk => { output += chunk })
@@ -157,6 +158,28 @@ test('a reused process ID or truncated old lock cannot block a new helper', asyn
     await helper.stop()
   }
   assert.deepEqual(f.calls(), [])
+})
+
+test('documented standalone helper matches both checksums and pairs only after a start request', async t => {
+  const f = await fixture(t)
+  const entry = manifest.nativeHelper.entry
+  const file = join(f.root,entry)
+  copyFileSync(new URL('../'+entry,import.meta.url),file)
+  const hash = createHash('sha256').update(readFileSync(file)).digest('hex')
+  const readme = readFileSync(new URL('../README.md',import.meta.url),'utf8')
+  assert.ok(readme.startsWith('# 重要提醒'))
+  assert.ok(readme.includes('node ".\\'+entry+'"'))
+  assert.ok(readme.includes('/releases/download/v'+manifest.version+'/'+entry))
+  assert.deepEqual(readme.match(/[a-f0-9]{64}/g),[hash,hash])
+  const running = f.run(file)
+  await running.ready()
+  assert.equal(await probeHelper(f.client),true)
+  assert.equal(f.storage()[bridgeKey],undefined)
+  await free(f.port)
+  const pair = await launchConnector(f.client,'helper.cmd')
+  assert.equal(pair.managedByHelper,true)
+  assert.equal(await stopConnector(f.client,pair),true)
+  await running.stop()
 })
 
 test('a recent wake probe survives a cold host and never launches Codex or an HTTP listener', async t => {
@@ -199,15 +222,16 @@ test('wake probes reject extra fields, expired requests, an old page and wrong w
     await sleep(600)
   }
   assert.deepEqual(f.calls(), [])
-  for (const changes of [{ version:'1.3.1' }, { version:'1.4.0' }, {version:'1.4.1'}, {version:'1.5.0'}, {nativeHelper:{entry:'other.cjs'}},
+  const mismatches = [...previousReleases.map(version => ({version})), {nativeHelper:{entry:'other.cjs'}},
     { permissions:['llm'] }, { permissions:['llm','widgets','tasks'] },
-    { widgets:[] }, { widgets:[{ ...manifest.widgets[0], transparent:true }] }]) {
+    { widgets:[] }, { widgets:[{ ...manifest.widgets[0], transparent:true }] }]
+  for (const changes of mismatches) {
     const before = f.calls().length
     f.config({ safeMode: false, installed:[{ enabled:true, manifest:{ ...manifest, ...changes } }] })
     f.write(probeKey, ping())
     await until(() => f.calls().length > before)
   }
-  assert.deepEqual(f.calls(), Array(9).fill('get'))
+  assert.deepEqual(f.calls(), Array(mismatches.length).fill('get'))
   assert.equal(f.storage()[aliveKey], undefined)
   await helper.stop()
 })
@@ -334,7 +358,7 @@ test('safe mode, disabled or replaced plugin and mismatched host storage cannot 
   await helper.stop()
 })
 
-for (const release of ['1.3.1', '1.4.0', '1.4.1', '1.5.0']) test('a v' + release + ' page retains its original start and stop permissions', async t => {
+for (const release of previousReleases) test('a v' + release + ' page retains its original start and stop permissions', async t => {
   const f = await fixture(t)
   const old = release === '1.3.1' ? { ...manifest, version:release, permissions:['llm'], widgets:[] } :
     { ...manifest, version:release }

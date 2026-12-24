@@ -555,7 +555,7 @@ async function startSession(external) {
       render()
       const current = standbyCheck
       ready = await (current || probeHelper(client,valid))
-      if (!ready && valid()) throw Error('本机助手未响应。升级 FduNav 后可直接授权随包助手，旧版也可手动绑定外置助手。')
+      if (!ready && valid()) throw Error('本机助手未响应。请点「绑定外置助手」选择同版本的 fdunav-codex-helper.cjs，或按插件文档手动启动。')
     }
   }
   if (!valid()) return
