@@ -81,7 +81,13 @@ function attach(target,widget=false) {
     }
     else if (r.method==='navigate') window.route = method
     else if (r.method==='storage') {
-      if (method==='get') value=store[args] ?? null
+      if (method==='get') {
+        value=store[args] ?? null
+        if (args==='takeover-v1' && window.delayedPreferences) {
+          delayedPreferences.push(()=>channel.port1.postMessage({type:'result',id:r.id,ok:true,value}))
+          return
+        }
+      }
       else if (method==='set') {
         store[args.key]=args.value
         if(args.key==='launcher-probe-v1') {
@@ -820,8 +826,19 @@ with sync_playwright() as playwright, ZipFile(plugin / 'package.zip') as package
     expect(get('keyWarning')).to_be_hidden()
     expect(get('start')).to_have_text('启动并接管')
     assert not page.evaluate("launches.length || hostEvents.some(x=>x.args[0]==='wake')")
+    page.evaluate('window.delayedPreferences=[]')
+    frame.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function('delayedPreferences.length===1')
     get('takeover').click()
     expect(get('takeover')).to_have_attribute('aria-checked','false')
+    expect(get('takeover')).to_be_enabled()
+    page.evaluate('delayedPreferences.shift()()')
+    page.wait_for_function('delayedPreferences.length===1')
+    get('mode-api').click()
+    get('mode-codex').click()
+    expect(get('takeover')).to_have_attribute('aria-checked','false')
+    assert page.evaluate("store['takeover-v1']===false && !launches.length")
+    page.evaluate('delayedPreferences.shift()(); window.delayedPreferences=null')
     reopen_settings()
     expect(get('takeover')).to_have_attribute('aria-checked','false')
     get('start').click()

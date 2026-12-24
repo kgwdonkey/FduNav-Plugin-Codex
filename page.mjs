@@ -386,10 +386,11 @@ function adopt(next, nextPair, overwrite = false) {
 function refresh() {
   return run('refresh', async () => {
     if (client.mobile) return adopt(await client.llm('get'),null,true)
-    const [next,info,view] = await Promise.all([
-      client.llm('get'),client.read(bridgeKey),settings ? null : client.read(panelKey()).catch(() => null),syncTakeover()
+    const [next,info,view,takeoverState] = await Promise.all([
+      client.llm('get'),client.read(bridgeKey),settings ? null : client.read(panelKey()).catch(() => null),readTakeover()
     ])
     const control = await readControl(client,next.baseUrl)
+    adoptTakeover(takeoverState)
     paused = control.paused
     controlDirty = false
     verified = control.verified
@@ -401,11 +402,17 @@ function refresh() {
   })
 }
 
-async function syncTakeover() {
+async function readTakeover() {
   if (!client.helperLlm) return
   const [active,preference] = await Promise.all([client.helperLlm.status(),client.read(takeoverKey)])
-  ownsGlobal = active === true
-  automatic = ownsGlobal || preference == null || preference === true
+  return {ownsGlobal:active === true,automatic:active === true || preference == null || preference === true}
+}
+
+function adoptTakeover(next) {
+  if (!next || (ownsGlobal === next.ownsGlobal && automatic === next.automatic)) return false
+  ownsGlobal = next.ownsGlobal
+  automatic = next.automatic
+  return true
 }
 
 async function restoreGlobal() {
@@ -502,7 +509,7 @@ function changeMode(action, control = action) {
     const target = managed() ? pair : null
     const next = action === 'stop-codex' && client.helperLlm && await client.helperLlm.status() ?
       await restoreGlobal() : await changeService(client,original,action,pair,verified)
-    if (client.helperLlm) await syncTakeover()
+    if (client.helperLlm) adoptTakeover(await readTakeover())
     if (known) verified = original.baseUrl
     preview = control === 'llm-enable' ? 'codex' : ''
     preferPair = false
@@ -790,10 +797,9 @@ async function observe(force = false) {
       return
     }
     if (client.helperLlm) {
-      const previous = ownsGlobal, preference = automatic
-      await syncTakeover()
+      const takeoverState = await readTakeover()
       if (!valid()) return
-      if (previous !== ownsGlobal || preference !== automatic) render()
+      if (adoptTakeover(takeoverState)) render()
     }
     if (!force && panel() !== 'codex' && sameConnection(next) && !conflict) return
     const [info,control] = await Promise.all([client.read(bridgeKey),readControl(client,next.baseUrl)])
