@@ -46,6 +46,7 @@ app.whenReady().then(async()=>{
   const fakePair={address:'http://127.0.0.1:46899/'+'f'.repeat(32)+'/v1',protocol:1,transport:'codex',capabilities:{workspace:true},workspace:{},session:'faf47c87-63f7-40fd-920a-f63bb6870237',models:['codex-default','gpt-6.1-terra']}
   const stored={...require(join(pkg,'native','host.json')).defaults,enabled:true,hasApiKey:true,baseUrl:'https://example.invalid/v1',model:'my-api-model'}
   const storage={'desktop-v1':fakePair}
+  const panelWrites=[]
   let gui='running',reachable=true
   ipcMain.handle('test-service',async (ev,name,args)=>{
     if (ev.sender !== win.webContents || ev.senderFrame!==ev.sender.mainFrame) throw Error('scope')
@@ -65,6 +66,13 @@ app.whenReady().then(async()=>{
     if(name==='getPlugins') return ok({safeMode:false,installed:[{manifest,enabled:true}],issues:[],navigateMain:{route:'settings.llm',pluginId:manifest.id}})
     if(name==='get') return ok(stored)
     if(name==='storage') return ok(storage[args[1]] ?? null)
+    if(name==='set' && !standalone && args[0]===manifest.id && args[1]==='settings-panel-v1' &&
+      Object.keys(args[2] ?? {}).sort().join(',')==='active,selected'){
+      const {selected,active}=args[2]
+      panelWrites.push(selected+'/'+active)
+      storage[args[1]]=args[2]
+      return ok(null)
+    }
     if(name==='set' && args[1]==='codex-control-v1'){storage[args[1]]=args[2];return ok(null)}
     if(name==='setEnabled' && stored.hasApiKey && typeof args[0]==='boolean'){
       count.toggles.push(args[0])
@@ -89,8 +97,9 @@ app.whenReady().then(async()=>{
     sequence=sequence.then(async()=>{
       if(msg==='desktop-off') gui='offline'
       if(msg==='api-tested' && (count.health || count.models || count.save || !stored.hasApiKey ||
-        stored.model!=='my-api-model' || !stored.enabled || String(count.toggles)!=='false,true')){
-        log('Unexpected API mode side effects: '+JSON.stringify(count));app.exit(1);return
+        stored.model!=='my-api-model' || !stored.enabled || String(count.toggles)!=='false,true' ||
+        panelWrites.join(',')!=='off/api,off/off,api/off,api/api')){
+        log('Unexpected API mode side effects: '+JSON.stringify({...count,panelWrites}));app.exit(1);return
       }
       if(msg==='simulate-codex') Object.assign(stored,{hasApiKey:false,baseUrl:fakePair.address,model:fakePair.models[1]})
       if(msg==='bridge-off') reachable=false
