@@ -199,7 +199,7 @@ test('wake probes reject extra fields, expired requests, an old page and wrong w
     await sleep(600)
   }
   assert.deepEqual(f.calls(), [])
-  for (const changes of [{ version:'1.3.1' }, { version:'1.4.0' }, {version:'1.4.1'}, {nativeHelper:{entry:'other.cjs'}},
+  for (const changes of [{ version:'1.3.1' }, { version:'1.4.0' }, {version:'1.4.1'}, {version:'1.5.0'}, {nativeHelper:{entry:'other.cjs'}},
     { permissions:['llm'] }, { permissions:['llm','widgets','tasks'] },
     { widgets:[] }, { widgets:[{ ...manifest.widgets[0], transparent:true }] }]) {
     const before = f.calls().length
@@ -207,7 +207,7 @@ test('wake probes reject extra fields, expired requests, an old page and wrong w
     f.write(probeKey, ping())
     await until(() => f.calls().length > before)
   }
-  assert.deepEqual(f.calls(), Array(8).fill('get'))
+  assert.deepEqual(f.calls(), Array(9).fill('get'))
   assert.equal(f.storage()[aliveKey], undefined)
   await helper.stop()
 })
@@ -334,7 +334,7 @@ test('safe mode, disabled or replaced plugin and mismatched host storage cannot 
   await helper.stop()
 })
 
-for (const release of ['1.3.1', '1.4.0', '1.4.1']) test('a v' + release + ' page retains its original start and stop permissions', async t => {
+for (const release of ['1.3.1', '1.4.0', '1.4.1', '1.5.0']) test('a v' + release + ' page retains its original start and stop permissions', async t => {
   const f = await fixture(t)
   const old = release === '1.3.1' ? { ...manifest, version:release, permissions:['llm'], widgets:[] } :
     { ...manifest, version:release }

@@ -2,7 +2,7 @@
 
 这里给出两个可以独立使用的接入点。主题负责选择宿主已经登记的设置扩展和分配显示区域。局部插件可以选择采用主题的面板色、文字色、强调色、按钮形状和留白。FduNav 继续管理实际窗口、权限、设置和插件生命周期。
 
-[下载示例源码包](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.5.0/theme-integration.zip) · [宿主 SDK](https://github.com/CPJiNan/FduNav-Desktop/tree/185433f191500cb26811b6fd21d3d4eb2dfb812e/src/plugin-sdk)
+[下载示例源码包](https://github.com/kgwdonkey/FduNav-Plugin-Codex/releases/download/v1.6.0/theme-integration.zip) · [宿主 SDK](https://github.com/CPJiNan/FduNav-Desktop/tree/185433f191500cb26811b6fd21d3d4eb2dfb812e/src/plugin-sdk)
 
 示例采用 API 1。外观消息是本项目的可选约定，未加入宿主 SDK。没有接入的插件仍可正常运行。主题与局部插件升级可以分开进行。
 

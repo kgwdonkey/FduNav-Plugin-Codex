@@ -19,6 +19,10 @@
 
 复核新上游版本时，在其源码根目录搜索 `getConnection(`、`completeLlm`、`streamLlmWithTools`、`/chat/completions` 与 `/responses`，确认新增路径是否仍使用全局设置。按 TESTING.md 重新跑集成测试。
 
+## v1.6.0 的宿主差异
+
+[原版 185433f](https://github.com/CPJiNan/FduNav-Desktop/commit/185433f191500cb26811b6fd21d3d4eb2dfb812e)支持外置助手，插件只能保存当前配置。[增强版 PR #94](https://github.com/CPJiNan/FduNav-Desktop/pull/94)额外提供包内助手授权与 `helperLlm`。接管测试成功后宿主创建或复用独立无密钥配置，实际使用的模型由宿主统一返回。关闭接管会恢复原选择，单独配对不切换服务。各业务页面仍使用宿主的全局模型服务。
+
 ## 界面和扩展边界
 
 「常规」对照原版 `LlmPanel.tsx` 实现，响应上限与已知提示词支持原版重置行为。新增工具名按宿主返回值展示，新增提示词字段可动态识别。保存时重新读取设置并合并改动。如果发现同一字段已被修改，会停止保存。当前宿主没有版本锁，无法保证读取与写入之间的原子性。

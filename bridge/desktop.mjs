@@ -164,7 +164,7 @@ export function matchesPage(page, { allowPrevious = false } = {}) {
   if (allowPrevious && page.version === '1.3.1') {
     return isDeepStrictEqual(page.permissions, ['llm']) && !page.widgets?.length
   }
-  const compatible = page.version === version || (allowPrevious && ['1.4.0','1.4.1'].includes(page.version))
+  const compatible = page.version === version || (allowPrevious && ['1.4.0','1.4.1','1.5.0'].includes(page.version))
   return compatible && isDeepStrictEqual(page.permissions.toSorted(), manifest.permissions.toSorted()) &&
     isDeepStrictEqual(page.widgets, manifest.widgets)
 }
