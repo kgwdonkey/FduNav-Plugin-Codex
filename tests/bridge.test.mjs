@@ -4,23 +4,49 @@ import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { parseChat, toolCall } from '../bridge/protocol.mjs'
 import { createBridge } from '../bridge/http.mjs'
-import { apply, draft, localAddress } from '../fdunav.mjs'
-import { mockCodex, pairing } from './mock.mjs'
+import { mockCodex, credentials, bridgeFetch } from './mock.mjs'
+import { effortOptions, effortPreferences, selectedEffort } from '../effort.mjs'
 
-const target = 'http://127.0.0.1:46357/' + pairing + '/v1'
 const body = content => ({ model: 'codex-default', messages: [{ role: 'user', content }] })
 const request = content => parseChat(body(content))
 const timed = () => AbortSignal.timeout(5000)
 
-test('only accepts the paired IPv4 loopback URL format', async () => {
-  assert.ok(localAddress(target))
-  for (const address of [target.replace('127.0.0.1', 'localhost'), target.replace('46357', '65536'),
-    target.replace('127.0.0.1', '127.0.0.1@evil.invalid'), target + '?query', target + '/chat/completions']) {
-    assert.equal(localAddress(address), false)
-    assert.throws(() => draft({}, address, 'mock'))
+test('model effort is selected only from the advertised list and defaults to high when available', () => {
+  assert.equal(effortOptions(undefined,'high'),undefined)
+  assert.equal(effortOptions([], 'high'),undefined)
+  const options = effortOptions(['low',null,'high','high','xhigh','persistent','--unsafe','x\ny'],'low')
+  assert.deepEqual(options,{supported:['low','high','xhigh','persistent'],fallback:'high'})
+  assert.equal(selectedEffort(options,'persistent'),'persistent')
+  assert.equal(selectedEffort(options,'ultra'),'high')
+  assert.equal(selectedEffort(effortOptions(['low','medium'],'medium')),'medium')
+  assert.equal(selectedEffort(effortOptions(['minimal'],'unknown'),'high'),'minimal')
+  assert.equal(selectedEffort(undefined,'high'),undefined)
+  assert.deepEqual(effortPreferences({a:'high',b:{level:'low'},'foo/bar':'low',bad:'max\n'}),{a:'high'})
+})
+
+test('only the per-turn effort is sent, including automatic model resolution and paginated catalogs',async () => {
+  const api = mockCodex(tmpdir(),'effort')
+  assert.deepEqual(await api.models(timed()),['codex-default','gpt-6.1-terra','fast','legacy'])
+  assert.deepEqual(Object.keys(api.efforts),['gpt-6.1-terra','fast'])
+  assert.equal(api.efforts.fast.fallback,'low')
+  const chat = async (model,stored) => (await api.chat(
+    parseChat({...body('OK'),model,reasoning_effort:'max',effort:'max'}),timed(),()=>{},stored)).text
+  assert.equal(await chat('codex-default'), 'gpt-6.1-terra:high')
+  const prefs = {'gpt-6.1-terra':'persistent',fast:'minimal',legacy:'high'}
+  assert.equal(await chat('codex-default',prefs),'gpt-6.1-terra:persistent')
+  assert.equal(await chat('fast',prefs),'fast:minimal')
+  assert.equal(await chat('fast',{fast:'high'}),'fast:low')
+  assert.equal(await chat('legacy',prefs),'legacy:omitted')
+})
+
+test('a loopback instance ID is not a credential, and malformed credentials are rejected', async t => {
+  for (const patch of [{apiKey:''},{apiKey:'a'.repeat(63)},{instance:'../'},{instance:undefined}]) {
+    assert.throws(()=>createBridge({}, {...credentials,...patch}),/凭据无效/)
   }
-  await assert.rejects(apply({ llm: async () => ({ enabled: true, model: 'changed' }) },
-    { model: 'old' }, target, 'mock', true), /已更改/)
+  const url = await serve(t, mockCodex(tmpdir()))
+  assert.equal((await fetch(url + '/models')).status,404)
+  assert.equal((await bridgeFetch(url + '/models',{headers:{Authorization:'Bearer '+'b'.repeat(64)}})).status,404)
+  assert.equal((await bridgeFetch(url + '/models')).status,200)
 })
 
 test('rejects malformed messages, extra tools and tool argument overflow', () => {
@@ -63,23 +89,23 @@ test('aborting a request closes the CLI child process', { timeout: 3000 }, async
 })
 
 async function serve(t, codex) {
-  const server = createBridge(codex, pairing)
+  const server = createBridge(codex, credentials)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close() })
-  return 'http://127.0.0.1:' + server.address().port + '/' + pairing + '/v1'
+  return 'http://127.0.0.1:' + server.address().port + '/fdunav/' + credentials.instance + '/v1'
 }
 
-test('rejects non-paired paths, browsers, bearer headers, non-JSON and oversized bodies', async t => {
+test('rejects foreign paths, browsers, incorrect credentials, non-JSON and oversized bodies', async t => {
   const url = await serve(t, mockCodex(tmpdir()))
   const models = url + '/models'
   for (const headers of [{ Origin: 'https://example.invalid' }, { Authorization: 'Bearer test' }]) {
-    const response = await fetch(models, { headers })
+    const response = await bridgeFetch(models, { headers })
     assert.equal(response.status, 404)
     assert.equal(response.headers.get('access-control-allow-origin'), null)
   }
-  assert.equal((await fetch(models.replace(pairing, 'wrong'))).status, 404)
-  const post = (body, type) => fetch(url + '/chat/completions',
+  assert.equal((await bridgeFetch(models.replace(credentials.instance, 'wrong'))).status, 404)
+  const post = (body, type) => bridgeFetch(url + '/chat/completions',
     { method: 'POST', body, headers: { 'Content-Type': type } })
   assert.equal((await post('invalid', 'text/plain')).status, 415)
   assert.equal((await post('invalid', 'application/json')).status, 400)
@@ -99,7 +125,7 @@ test('client disconnect cancels the in-flight model request', { timeout: 4000 },
     }))
   } })
   const client = new AbortController()
-  const pending = fetch(url + '/chat/completions', {
+  const pending = bridgeFetch(url + '/chat/completions', {
     method: 'POST', signal: client.signal, headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...body('ok'), stream: true })
   })
@@ -107,4 +133,27 @@ test('client disconnect cancels the in-flight model request', { timeout: 4000 },
   client.abort()
   await assert.rejects(pending)
   await cancelled.promise
+})
+
+test('only inline FduNav images reach Codex and the aggregate host limits still apply', async t => {
+  const pic = url => ({type:'image_url',image_url:{url}})
+  for (const url of ['file:///c:/sample.png','https://example.invalid/x','data:image/svg+xml;base64,QQ==',
+    'data:image/png;base64,?','data:image/png;base64,'+'A'.repeat(3*1024*1024)]) {
+    assert.throws(()=>request([pic(url)]),{status:400})
+  }
+  const image = pic('data:image/png;base64,AA==')
+  assert.throws(()=>request(Array(9).fill(image)),{status:400})
+  const large = pic('data:image/png;base64,'+'A'.repeat(2300000))
+  assert.throws(()=>request(Array(6).fill(large)),{status:400})
+  const b = {model:'mock-model',messages:[
+    {role:'user',content:[large]}, {role:'assistant',content:'ok'},
+    {role:'user',content:[large,{type:'text',text:'inline-image-check'}]}
+  ]}
+  const url = await serve(t,mockCodex(tmpdir()))
+  const result = await bridgeFetch(url+'/chat/completions',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(b)})
+  assert.equal(result.status,200)
+  assert.equal((await result.json()).choices[0].message.content,'OK')
+  assert.throws(()=>parseChat(body('x'.repeat(4194305)),4194305),{status:413})
+  assert.throws(()=>request([{type:'localImage',path:'example.png'}]),{status:400})
 })

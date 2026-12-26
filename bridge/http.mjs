@@ -1,9 +1,9 @@
 import { createServer } from 'node:http'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { BridgeError, parseChat } from './protocol.mjs'
 import { createHealth } from './health.mjs'
 
-const maxBytes = 4 * 1024 * 1024
+const maxBytes = 16 * 1024 * 1024
 
 function json(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -18,13 +18,14 @@ async function readChat(req) {
   let size = 0
   for await (const part of req.iterator({ destroyOnReturn: false })) {
     size += part.length
-    if (size > maxBytes) throw new BridgeError(413, '请求超过 4 MiB。')
+    if (size > maxBytes) throw new BridgeError(413, '请求超过 16 MiB。')
     parts.push(part)
   }
   try {
-    return parseChat(JSON.parse(Buffer.concat(parts).toString('utf8')))
+    return parseChat(JSON.parse(Buffer.concat(parts).toString('utf8')),size)
   } catch (error) {
     if (error instanceof BridgeError) throw error
+    if (size > 4*1024*1024) throw new BridgeError(413, '请求的非图片部分超过 4 MiB。')
     throw new BridgeError(400, '请求格式无效。')
   }
 }
@@ -87,9 +88,17 @@ async function complete(codex, request, res, signal) {
   res.end('data: [DONE]\n\n')
 }
 
-export function createBridge(codex, pairing, report = () => {}, options) {
-  if (!/^[0-9a-f]{32}$/.test(pairing)) throw new Error('配对地址无效。')
-  const root = '/' + pairing + '/v1'
+export function createBridge(codex, {instance, apiKey, signal: lifetime, health: options}) {
+  if (typeof instance !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(instance) ||
+      typeof apiKey !== 'string' || !/^[0-9a-f]{64}$/.test(apiKey)) throw new Error('本机连接凭据无效。')
+  const root = '/fdunav/' + instance + '/v1'
+  const expected = Buffer.from('Bearer ' + apiKey)
+  function authorized(req) {
+    const values = req.headersDistinct.authorization
+    if (values?.length !== 1) return false
+    const actual = Buffer.from(values[0])
+    return actual.length === expected.length && timingSafeEqual(actual,expected)
+  }
   const health = options && createHealth(codex, options)
   let active = 0
   const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
@@ -98,9 +107,10 @@ export function createBridge(codex, pairing, report = () => {}, options) {
     const models = req.method === 'GET' && req.url === root + '/models'
     const probe = health && req.method === 'GET' && req.url === root + '/health/models'
     const chat = req.method === 'POST' && req.url === root + '/chat/completions'
-    if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== '127.0.0.1:' + req.socket.localPort ||
+    if (req.socket.remoteAddress !== '127.0.0.1' || req.headersDistinct.host?.length !== 1 ||
+        req.headers.host !== '127.0.0.1:' + req.socket.localPort ||
         'origin' in req.headers || 'sec-fetch-site' in req.headers ||
-        'authorization' in req.headers || (!models && !chat && !probe)) {
+        lifetime?.aborted || !authorized(req) || (!models && !chat && !probe)) {
       return json(res, 404, { error: { message: '接口不可用。' } })
     }
     if (probe) {
@@ -116,7 +126,7 @@ export function createBridge(codex, pairing, report = () => {}, options) {
     active++
     const client = new AbortController()
     const timeout = AbortSignal.timeout(models ? 25000 : 230000)
-    const signal = AbortSignal.any([client.signal, timeout])
+    const signal = AbortSignal.any(lifetime ? [lifetime,client.signal,timeout] : [client.signal,timeout])
     res.once('close', () => client.abort())
     let request
     try {
@@ -131,10 +141,9 @@ export function createBridge(codex, pairing, report = () => {}, options) {
       }
     } catch (error) {
       if (res.destroyed || client.signal.aborted) return
-      if (request) health?.chat(request.model, error)
+      if (request && !lifetime?.aborted) health?.chat(request.model, error)
       const problem = timeout.aborted || error?.name === 'TimeoutError' ? new BridgeError(504, 'Codex 请求超时。')
         : error instanceof BridgeError ? error : new BridgeError(502, 'Codex 本地连接失败。')
-      if (problem.status >= 500 || [403, 429].includes(problem.status)) report(problem.message)
       const body = { error: { message: problem.message } }
       if (res.headersSent) res.end('data: ' + JSON.stringify(body) + '\n\n')
       else json(res, problem.status, body)
@@ -143,9 +152,12 @@ export function createBridge(codex, pairing, report = () => {}, options) {
     }
   })
   if (health) {
+    server.failedModels = health.failures
     server.refreshModels = health.refreshModels
+    server.requestModels = health.requestModels
     server.once('close', health.close)
   }
+  server.once('close',()=>expected.fill(0))
   server.maxConnections = 24
   return server
 }

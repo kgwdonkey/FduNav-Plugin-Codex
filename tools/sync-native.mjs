@@ -13,7 +13,10 @@ const shared = pathToFileURL(join(root,'src/shared') + '/').href
 const target = new URL('../native/', import.meta.url)
 const check = process.argv.includes('--check')
 const commit = execFileSync('git', ['-C', root, 'rev-parse','HEAD'], {encoding:'utf8'}).trim()
-const icons = await readFile(join(renderer, 'Icon.tsx'), 'utf8')
+const icons = await readFile(new URL('icons.ts', shared), 'utf8').catch(error => {
+  if (error.code !== 'ENOENT') throw error
+  return readFile(join(renderer, 'Icon.tsx'), 'utf8')
+})
 const glyphs = Object.fromEntries(['reset','chevron','refresh'].map(name => {
   const path = new RegExp('\\b' + name + ": '([^']+)'").exec(icons)?.[1]
   if (!path) throw Error('Missing host icon: ' + name)

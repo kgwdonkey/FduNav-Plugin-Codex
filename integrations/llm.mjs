@@ -1,12 +1,18 @@
-// Optional helper for another FduNav plugin's own package.
-// The caller declares llmGenerate and supplies its own connected PluginSDK instance.
 const pendingBySdk = new WeakMap()
 
 export function createModelClient(sdk) {
-  const service = sdk?.llm
+  const model = sdk?.model
+  const service = model ?? sdk?.llm
   if (typeof service?.status !== 'function' || typeof service?.complete !== 'function') {
-    throw Error('需要支持 llmGenerate 的 FduNav 插件 SDK。')
+    throw Error('需要 FduNav API 2 的 model 服务，或 API 1 的 llmGenerate 权限。')
   }
+  async function invoke(method, ...args) {
+    const result = await service[method](...args)
+    if (!model) return result
+    if (result?.ok !== true) throw Error(result?.error || '模型服务调用失败。')
+    return result.data
+  }
+  const status = () => invoke('status')
   const pending = pendingBySdk.get(sdk) ?? new Set()
   pendingBySdk.set(sdk,pending)
   async function generate(messages, {signal, onDelta, requestId = globalThis.crypto.randomUUID()} = {}) {
@@ -18,15 +24,15 @@ export function createModelClient(sdk) {
     if (signal && typeof service.cancel !== 'function') throw Error('当前 SDK 未提供取消操作。')
     signal?.throwIfAborted()
     pending.add(requestId)
-    const cancel = () => { void Promise.resolve().then(()=>service.cancel(requestId)).catch(()=>{}) }
+    const cancel = () => { void invoke('cancel',requestId).catch(()=>{}) }
     try {
-      if (!await service.status()) throw Error('全局 LLM 已关闭。')
+      if (!await status()) throw Error('全局 LLM 已关闭。')
       signal?.throwIfAborted()
       signal?.addEventListener('abort',cancel,{once:true})
       const input = {requestId,messages}
       const answer = onDelta
-        ? await service.stream(input, piece=>{ if (!signal?.aborted) onDelta(piece) })
-        : await service.complete(input)
+        ? await invoke('stream', input, piece=>{ if (!signal?.aborted) onDelta(piece) })
+        : await invoke('complete', input)
       signal?.throwIfAborted()
       return answer
     } catch (error) {
@@ -37,5 +43,5 @@ export function createModelClient(sdk) {
       pending.delete(requestId)
     }
   }
-  return Object.freeze({ status:()=>service.status(), generate })
+  return Object.freeze({ status, generate })
 }

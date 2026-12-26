@@ -9,7 +9,7 @@ import { codexPackage, createHealth, desktopProbe } from '../bridge/health.mjs'
 import { storeCli, windowsCli } from '../bridge/codex.mjs'
 import { createBridge } from '../bridge/http.mjs'
 import { BridgeError } from '../bridge/protocol.mjs'
-import { mockCodex, pairing } from './mock.mjs'
+import { mockCodex, credentials, bridgeFetch } from './mock.mjs'
 
 const session = 'b66b0503-dfb4-45cc-a655-0123456789AB'
 
@@ -38,16 +38,16 @@ const unavailable = [...ready.slice(0, 3), 'cli-offline']
 const unknown = [...ready.slice(0, 3), 'cli-unknown']
 
 async function serve(t, api, options, inspect = () => {}) {
-  const server = createBridge(api, pairing, undefined, options)
+  const server = createBridge(api, {...credentials,health:options})
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close() })
   inspect(server)
-  return 'http://127.0.0.1:' + server.address().port + '/' + pairing + '/v1'
+  return 'http://127.0.0.1:' + server.address().port + '/fdunav/' + credentials.instance + '/v1'
 }
 
 async function probe(url) {
-  const response = await fetch(url + '/health/models')
+  const response = await bridgeFetch(url + '/health/models')
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('cache-control'), 'no-store')
   const { object, data } = await response.json()
@@ -161,25 +161,25 @@ test('only an exact, authenticated loopback path can read the active session', a
   const url = await serve(t, {}, { session, models, desktop() { calls++; return 'running' } })
   const path = url + '/health/models'
   for (const [endpoint, options] of [
-    [path.replace(pairing, 'wrong')], [path + '?x'], [path + '/'], [url + '/health'],
+    [path.replace(credentials.instance, 'wrong')], [path + '?x'], [path + '/'], [url + '/health'],
     [path, { method: 'POST' }], [path, { method: 'OPTIONS' }],
     [path, { headers: { Origin: 'null' } }], [path, { headers: { 'Sec-Fetch-Site': 'same-origin' } }],
     [path, { headers: { Authorization: 'Bearer fixture' } }]
   ]) {
-    const response = await fetch(endpoint, options)
+    const response = await bridgeFetch(endpoint, options)
     assert.equal(response.status, 404)
     assert.equal(response.headers.get('access-control-allow-origin'), null)
     assert.ok(!(await response.text()).includes(session))
   }
-  const [response] = await once(get(path, { headers: { Host: 'localhost' } }), 'response')
+  const [response] = await once(get(path, { headers: { Host:'localhost', Authorization:'Bearer '+credentials.apiKey } }), 'response')
   response.resume()
   assert.equal(response.statusCode, 404)
   assert.equal(calls, 0)
   assert.deepEqual(await probe(url), ready)
   assert.equal(calls, 1)
   const legacy = await serve(t, {})
-  assert.equal((await fetch(legacy + '/health/models')).status, 404)
-  assert.throws(() => createBridge({}, pairing, undefined, { session: 'not-a-uuid' }), /配对会话/)
+  assert.equal((await bridgeFetch(legacy + '/health/models')).status, 404)
+  assert.throws(() => createBridge({}, {...credentials,health:{ session: 'not-a-uuid' }}), /配对会话/)
 })
 
 test('desktop exit and restart never disable an independent CLI or pollute its catalog', async t => {
@@ -190,9 +190,9 @@ test('desktop exit and restart never disable an independent CLI or pollute its c
   state = 'offline'
   assert.deepEqual(await probe(url), ready.with(2, 'desktop-offline'))
   assert.equal(launches, 0)
-  const response = await fetch(url + '/models')
+  const response = await bridgeFetch(url + '/models')
   assert.deepEqual((await response.json()).data.map(item => item.id), models)
-  const chat = await fetch(url + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const chat = await bridgeFetch(url + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: models[1], messages: [{ role: 'user', content: 'ok' }] }) })
   assert.equal((await chat.json()).choices[0].message.content, 'OK')
   state = 'unrecognized'
@@ -414,11 +414,11 @@ test('a late probe cannot overwrite a newer catalog failure or a manual refresh'
   }, { session, desktop: () => 'running' })
   assert.deepEqual(await probe(url), checking)
   await started.promise
-  assert.equal((await fetch(url + '/models')).status, 401)
+  assert.equal((await bridgeFetch(url + '/models')).status, 401)
   slow.resolve(['codex-default', 'stale'])
   assert.deepEqual(await probe(url), unavailable)
   error = false
-  assert.equal((await fetch(url + '/models')).status, 200)
+  assert.equal((await bridgeFetch(url + '/models')).status, 200)
   assert.deepEqual(await probe(url), ready)
 })
 
@@ -433,7 +433,7 @@ test('a pending /models request supplies health checks and an older reply cannot
     },
     healthModels() { extra++; return models }
   }, { session, desktop: () => 'running' }, value => { server = value })
-  const request = fetch(url + '/models')
+  const request = bridgeFetch(url + '/models')
   await started.promise
   assert.deepEqual(await probe(url), checking)
   const joined = server.refreshModels()
@@ -470,7 +470,7 @@ test('an outstanding health check does not take up a chat slot', { timeout: 3000
   }, { session, models, desktop() { started.resolve(); return reply.promise } })
   const health = probe(url)
   await started.promise
-  const chat = () => fetch(url + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const chat = () => bridgeFetch(url + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: models[1], messages: [{ role: 'user', content: 'ok' }] }) })
   const requests = Array.from({ length: 4 }, chat)
   await full.promise
@@ -490,14 +490,14 @@ test('a denied inference stays model-specific until a real success, independent 
       return { text: 'OK' }
     }
   }, { session, models, desktop: () => 'running' })
-  const chat = model => fetch(url + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const chat = model => bridgeFetch(url + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ok' }] }) })
   assert.equal((await chat('!bad')).status, 400)
   assert.deepEqual(await probe(url), ready)
   assert.equal((await chat(models[1])).status, 403)
   const denied = [...ready, 'failed-mock-model']
   assert.deepEqual(await probe(url), denied)
-  assert.equal((await fetch(url + '/models')).status, 200)
+  assert.equal((await bridgeFetch(url + '/models')).status, 200)
   assert.equal((await chat(models[0])).status, 200)
   assert.deepEqual(await probe(url), denied)
   deny = false

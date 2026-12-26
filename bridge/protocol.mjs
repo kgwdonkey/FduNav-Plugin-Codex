@@ -27,7 +27,7 @@ export const instructions = [
 ].join('\n')
 
 // Keep host roles intact. Only the last user input starts a fresh Codex turn.
-export function parseChat(body) {
+export function parseChat(body, byteLength = 0) {
   check(record(body) && modelPattern.test(typeof body.model === 'string' ? body.model : ''))
   check(body.stream === undefined || typeof body.stream === 'boolean')
   check(Array.isArray(body.messages) && body.messages.length > 0 && body.messages.length <= 2048)
@@ -44,7 +44,22 @@ export function parseChat(body) {
   })
 
   const history = [], system = []
-  let input = ''
+  let input = '', imageChars = 0, imageCount = 0
+  function parts(content) {
+    check(content.length > 0 && content.length <= 12)
+    return content.map(part => {
+      if (part?.type === 'text') {
+        check(typeof part.text === 'string' && part.text.trim() && part.text.length <= 24000)
+        return {type:'text',text:part.text,text_elements:[]}
+      }
+      const url = part?.image_url?.url
+      check(part?.type === 'image_url' && typeof url === 'string' && url.length <= 3*1024*1024 &&
+        /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(url))
+      imageChars += url.length
+      check(++imageCount <= 8 && imageChars <= 12*1024*1024)
+      return {type:'image',url}
+    })
+  }
   for (const message of body.messages) {
     check(record(message))
     const { role, content, tool_calls: calls, tool_call_id: callId } = message
@@ -54,6 +69,14 @@ export function parseChat(body) {
       continue
     }
     check(['system', 'user', 'assistant'].includes(role))
+    if (role === 'user' && Array.isArray(content)) {
+      check(calls === undefined)
+      const items = parts(content)
+      if (message === body.messages.at(-1)) input = items
+      else history.push({type:'message',role,content:items.map(part => part.type === 'text'
+        ? {type:'input_text',text:part.text} : {type:'input_image',image_url:part.url})})
+      continue
+    }
     check(typeof content === 'string' || (role === 'assistant' && content === null && calls?.length))
     if (role === 'system' && !history.length) {
       system.push(content)
@@ -80,10 +103,14 @@ export function parseChat(body) {
   if (body.messages.at(-1).role === 'tool') input = '请根据上面的工具结果继续处理用户的原始请求。'
   // PluginLlmManager also accepts system-only inputs or a trailing system message.
   // Retain the original roles and start the turn without exposing any additional tools.
-  if (body.messages.at(-1).role === 'system' && body.messages.some(m => m.content?.trim())) {
+  if (body.messages.at(-1).role === 'system' && body.messages.some(m => Array.isArray(m.content) || m.content?.trim())) {
     input = '请按照本轮指令处理已有内容，直接给出结果。'
   }
-  check(input.trim())
+  if (byteLength - imageChars > 4*1024*1024) throw new BridgeError(413, '请求的非图片部分超过 4 MiB。')
+  if (typeof input === 'string') {
+    check(input.trim())
+    input = [{type:'text',text:input,text_elements:[]}]
+  }
   return { model: body.model, stream: !!body.stream, system: system.join('\n'), input, history, dynamicTools }
 }
 

@@ -1,42 +1,37 @@
-"""Build the installable release from an explicit list of runtime files."""
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import json
-import os
+import re
 import subprocess
-from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 root = Path(__file__).resolve().parent
-esbuild = root / 'node_modules' / '.bin' / ('esbuild.cmd' if os.name == 'nt' else 'esbuild')
-subprocess.run(['node', 'tools/build-helper.mjs'], cwd=root, check=True)
-assets = json.loads((root / 'files.json').read_text(encoding='utf-8'))
-files = assets['page'] + assets['launcher']
-assert len(set(files)) == len(files)
-for name in files:
-    part = PurePosixPath(name)
-    assert not part.is_absolute() and '..' not in part.parts and (root / part).resolve().is_relative_to(root)
+dist = root / 'dist'
+subprocess.run(['node', 'tools/build.mjs'], cwd=root, check=True)
+files = ['plugin.json','index.html','style.css','appearance.css','mark.svg','README.md',
+         'native/base.css','native/app.css','native/llm.css','native/tokens.css','native/LICENSE','native/NOTICE.md']
 manifest = json.loads((root/'plugin.json').read_text(encoding='utf-8'))
-assert not manifest.get('pages') and manifest['views'] == {'settings.llm': 'index.html'}
-assert {widget['id'] for widget in manifest['widgets']} == {'codex-settings'}
-assert all(widget['entry'] in assets['page'] for widget in manifest['widgets'])
-assert set(manifest['permissions']) == {'llm', 'widgets'}
-assert manifest['nativeHelper'] == {'entry': 'fdunav-codex-helper.cjs'}
-assert manifest['nativeHelper']['entry'] in assets['launcher']
-assert all(entry in assets['page'] for entry in manifest['views'].values())
-assert json.loads((root/'runtime.json').read_text(encoding='utf-8'))['mark'] in assets['page']
-with ZipFile(root / 'package.zip', 'w') as archive:
-    for name in files:
-        if name in ('profile.mjs', 'form.mjs'):
-            data = subprocess.check_output([esbuild, name, '--bundle', '--format=esm',
-                                            '--target=chrome110,safari16.4', '--minify-whitespace'], cwd=root)
-        else:
-            data = (root / name).read_bytes()
-        if name.endswith('.cmd'):
-            data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
-        entry = ZipInfo(name)
+package = json.loads((root/'package.json').read_text(encoding='utf-8'))
+lock = json.loads((root/'package-lock.json').read_text(encoding='utf-8'))
+version = manifest['version']
+assert version == package['version'] == lock['version'] == lock['packages']['']['version']
+assert re.fullmatch(r'[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)',version)
+assert int(version.split('.')[0]) >= 2, 'API 2 drops compatibility with the 1.x desktop SDK'
+assert manifest['apiVersion'] == 2 and manifest['main'] == 'backend.mjs'
+assert not {'nativeHelper','permissions','operations','hostPermissions','accessPermissions'} & manifest.keys()
+assert manifest['views'] == {'settings.llm': 'index.html'}
+assert manifest['widgets'][0]['entry'] == 'index.html'
+assert './page.js' in (root/'index.html').read_text(encoding='utf-8')
+for filename in files:
+    target = dist / filename
+    target.parent.mkdir(exist_ok=True, parents=True)
+    target.write_bytes((root/filename).read_bytes())
+files.extend(['page.js','backend.mjs'])
+with ZipFile(root/'package.zip','w') as archive:
+    for filename in files:
+        entry = ZipInfo(filename)
         entry.create_system = 3
-        entry.external_attr = (0o100755 if name.endswith('.command') else 0o100644) << 16
-        archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
-with ZipFile(root / 'package.zip') as archive:
-    assert archive.testzip() is None
-    assert archive.namelist() == files
-print('package.zip', (root / 'package.zip').stat().st_size, 'bytes')
+        entry.external_attr = 0o100644 << 16
+        archive.writestr(entry,(dist/filename).read_bytes(),compress_type=ZIP_DEFLATED)
+with ZipFile(root/'package.zip') as archive:
+    assert archive.testzip() is None and archive.namelist() == files
+print('package.zip', (root/'package.zip').stat().st_size, 'bytes')

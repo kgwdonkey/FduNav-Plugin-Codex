@@ -208,13 +208,10 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
     }
   }
 
-  // Explicit /models requests may also sync a workspace. Keep that behavior
-  // and let health checks reuse their result without starting a second CLI.
   async function requestModels(signal) {
     signal.throwIfAborted()
     if (closed) throw new DOMException('连接已关闭。', 'AbortError')
     const started = clock()
-    codex.syncWorkspace?.()
     if (job && !codex.healthModels) return waitFor(job.promise, signal)
     manualScope ??= new AbortController()
     const request = { started, controller: new AbortController(), readers: 0 }
@@ -317,6 +314,7 @@ export function createHealth(codex, { session, models, desktop = desktopProbe(),
       return pending
     },
     record,
+    failures: () => [...failed],
     requestModels,
     refreshModels,
     chat(model, error) {

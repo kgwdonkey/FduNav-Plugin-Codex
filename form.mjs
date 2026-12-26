@@ -99,7 +99,7 @@ export function makeEditor(prompts,limit,settings,onEdit,open = new Set()) {
         area.value = defaults[field.key]
         onEdit()
       } : null
-      return {area,field,initial:parent[field.key],reset}
+      return {area,field,initial:area.value,reset}
     })
     const id = 'llm-' + (item.group ?? item.key)
     const view = disclosure(id,item.label,item.group ? null : data[0].reset)
@@ -125,7 +125,9 @@ export function makeEditor(prompts,limit,settings,onEdit,open = new Set()) {
     }
     prompts.append(view.section)
   }
-  return () => {
+  const dirty = () => (settings.responseLimitMiB !== undefined && limit.valueAsNumber !== settings.responseLimitMiB) ||
+    entries.some(({area,initial}) => area.value !== initial)
+  function read() {
     const edits = {}
     if (!limit.checkValidity()) {
       limit.reportValidity()
@@ -136,7 +138,7 @@ export function makeEditor(prompts,limit,settings,onEdit,open = new Set()) {
     }
     for (const {area,field,initial,view} of entries) {
       if (area.value === initial) continue
-      if (!field.optional && !area.value.trim() || area.value.length > area.maxLength) {
+      if ((!field.optional && !area.value.trim()) || area.value.length > area.maxLength) {
         view.expand(true)
         area.focus()
         throw Error('请检查「' + field.label + '」的内容和长度。')
@@ -146,4 +148,10 @@ export function makeEditor(prompts,limit,settings,onEdit,open = new Set()) {
     }
     return edits
   }
+  function setReadOnly(locked) {
+    limit.readOnly = locked
+    for (const {area} of entries) area.readOnly = locked
+    for (const button of prompts.querySelectorAll('.llm-prompt-reset')) button.disabled = locked
+  }
+  return {dirty, read, setReadOnly}
 }

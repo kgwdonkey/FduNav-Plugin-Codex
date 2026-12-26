@@ -1,4 +1,7 @@
 // Offline stdio fixture. Never calls Codex, FduNav or a network service.
+import {existsSync, writeFileSync} from 'node:fs'
+import {join, basename} from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
 import { createInterface } from 'node:readline'
 import assert from 'node:assert/strict'
 
@@ -7,6 +10,8 @@ const useTerra = scenario === 'app-server' || scenario === 'terra'
 if (scenario === 'app-server') {
   assert.equal(process.env.CODEX_API_KEY, undefined)
   assert.equal(process.env.OPENAI_API_KEY, undefined)
+  assert.equal(process.env.FDUNAV_CLI_TOKEN, undefined)
+  assert.equal(process.env.FDUNAV_CLI_PORT, undefined)
   for (const feature of ['shell_tool', 'apps', 'hooks', 'plugins', 'view_image']) {
     assert.ok(process.argv.includes('features.' + feature + '=false'))
   }
@@ -29,14 +34,24 @@ for await (const line of createInterface({ input: process.stdin })) {
       result({ account: { type: scenario === 'apiKey' ? 'apiKey' : 'chatgpt' } })
       break
     case 'model/list':
-      result({ data: [...(useTerra ? [{ model: 'gpt-6.1-terra' }] : []), { model: 'mock-model', isDefault: true }, { model: 'hidden', hidden: true }] })
+      if (scenario === 'stall') break
+      if (scenario === 'effort') {
+        const option = (model,levels,defaultReasoningEffort) => ({model,defaultReasoningEffort,
+          supportedReasoningEfforts:levels.map(reasoningEffort=>({reasoningEffort}))})
+        result(params.cursor ? {data:[option('fast',['minimal','low'],'low'),{model:'legacy'}]} :
+          {data:[option('gpt-6.1-terra',['low','high','max','persistent'],'low'),
+            {...option('secret',['high'],'high'),hidden:true}],nextCursor:'next'})
+        break
+      }
+      result({ data: [...(useTerra ? [{ model: 'gpt-6.1-terra', supportedReasoningEfforts: [{reasoningEffort:'low'}, {reasoningEffort:'high'}], defaultReasoningEffort:'low' }] : []), { model: 'mock-model', isDefault: true }, { model: 'hidden', hidden: true }] })
       break
     case 'config/read':
       result({ config: { mcp_servers: { example: {} } } })
       break
     case 'thread/start':
       thread = params
-      assert.equal(thread.model, useTerra ? 'gpt-6.1-terra' : 'mock-model')
+      if (scenario !== 'effort') assert.equal(thread.model, useTerra ? 'gpt-6.1-terra' : 'mock-model')
+      assert.equal(thread.config.model_reasoning_effort, undefined)
       if (process.env.FIXTURE_CWD) assert.equal(thread.cwd, process.env.FIXTURE_CWD)
       assert.equal(thread.ephemeral, true)
       assert.deepEqual(thread.environments, [])
@@ -55,7 +70,19 @@ for await (const line of createInterface({ input: process.stdin })) {
       result({})
       break
     case 'turn/start': {
-      const prompt = params.input[0].text
+      const profile = process.env.FDUNAV_USER_DATA_DIR
+      if (scenario === 'app-server' && profile && basename(profile).startsWith('fdunav-codex-v2-') &&
+          existsSync(join(profile,'hold-test'))) {
+        writeFileSync(join(profile,'test-started'),'waiting')
+        await delay(18000)
+      }
+      const prompt = params.input.find(p=>p.type==='text')?.text ?? ''
+      if (prompt === 'inline-image-check') {
+        assert.equal(params.input[0].type,'image')
+        assert.match(params.input[0].url,/^data:image\/png;base64,/)
+        assert.equal(history[0].content[0].type,'input_image')
+        assert.equal(history[0].content[0].image_url,params.input[0].url)
+      }
       assert.equal(params.threadId, threadId)
       assert.deepEqual(params.environments, [])
       result({ turn: { id: turnId } })
@@ -76,6 +103,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         break
       }
       let text = 'OK'
+      if (scenario === 'effort') text = thread.model + ':' + (params.effort ?? 'omitted')
       if (prompt === 'summary') text = '{"relevance":"related","summary":"讲座通知"}'
       if (prompt === 'daily') text = '[{"kind":"news","title":"讲座","evidence":"参加讲座"}]'
       if (prompt.startsWith('{')) {

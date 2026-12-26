@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>LLM</title>
+  <title>Codex 连接</title>
+  <link rel="icon" href="./mark.svg">
   <link rel="stylesheet" href="./native/base.css">
   <link rel="stylesheet" href="./native/app.css">
   <link rel="stylesheet" href="./native/llm.css">
   <link rel="stylesheet" href="./appearance.css">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./page.mjs"></script>
+  <script type="module" src="./page.js"></script>
 </head>
 <body>
 <header id="widget-titlebar" hidden>
@@ -18,7 +19,7 @@
     <img src="./mark.svg" width="22" height="22" alt="">
     <span>Codex 连接</span>
   </div>
-  <button type="button" id="widget-close" class="icon-button" aria-label="关闭窗口" title="关闭窗口">
+  <button type="button" id="widget-close" class="icon-button" aria-label="关闭窗口" title="关闭窗口" disabled>
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
       <path d="M6 6L18 18M18 6L6 18" />
     </svg>
@@ -26,86 +27,79 @@
 </header>
 <p id="widget-status" role="status" hidden></p>
 <main aria-labelledby="mode-heading">
-  <div class="llm-settings">
-    <section class="mode-picker" aria-labelledby="mode-heading">
-      <div class="connection-controls">
-        <h2 id="mode-heading">LLM 设置</h2>
-        <div class="connector-actions">
-          <button type="button" id="refresh" class="icon-button" title="刷新连接" aria-label="刷新连接" disabled></button>
-          <button id="settings" class="secondary-button" type="button" disabled>原版 LLM 设置</button>
-        </div>
+  <section class="mode-picker" aria-labelledby="mode-heading">
+    <div class="connection-controls">
+      <h2 id="mode-heading">LLM 设置</h2>
+      <div class="connector-actions">
+        <button type="button" id="refresh" class="icon-button" title="刷新连接" aria-label="刷新连接" disabled></button>
+        <button id="settings" class="secondary-button" type="button" disabled>原版 LLM 设置</button>
       </div>
-      <p id="effective" role="status">正在读取当前配置…</p>
-      <div class="mode-options" role="group" aria-label="查看 LLM 选项">
-        <button type="button" class="secondary-button" id="mode-api" aria-pressed="false" aria-controls="panel-api" disabled>使用自己的 API Key</button>
-        <button type="button" class="secondary-button" id="mode-codex" aria-pressed="false" aria-controls="panel-codex" aria-label="使用 Codex" disabled>
-          <img id="mark" width="20" height="20" alt="ChatGPT">使用 Codex
-        </button>
-        <button type="button" class="secondary-button" id="mode-off" aria-pressed="false" aria-controls="panel-off" disabled>关闭 LLM</button>
+    </div>
+    <p id="effective" role="status">正在读取当前配置…</p>
+    <div class="mode-options" role="tablist" aria-label="LLM 设置分类">
+      <button type="button" class="secondary-button" id="mode-api" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-api" disabled>API 配置</button>
+      <button type="button" class="secondary-button" id="mode-codex" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-codex" disabled>
+        <img id="mark" src="./mark.svg" width="20" height="20" alt="">Codex 连接
+      </button>
+      <button type="button" class="secondary-button" id="mode-off" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-off" disabled>关闭选项</button>
+    </div>
+    <div id="recovery-panel" class="account-error" hidden>
+      <span id="recovery" role="alert"></span>
+      <button id="retry-restore" type="button" class="secondary-button">重试恢复</button>
+    </div>
+    <p id="conflict" class="account-error" role="alert" hidden>其他窗口已更改模型或提示词。请保留未保存的内容，再点击刷新。</p>
+    <p id="mode-notice" role="status" hidden></p>
+  </section>
+  <section id="panel-api" role="tabpanel" class="mode-panel" aria-labelledby="mode-api" hidden>
+    <h3 class="llm-section-heading">自己的 API Key</h3>
+    <div class="llm-field" id="profile-field">
+      <label for="api-profile" id="profile-label">API 配置</label>
+      <div class="llm-model-control">
+        <select id="api-profile"></select>
+        <button id="activate-profile" class="secondary-button" type="button">设为当前</button>
       </div>
-      <p id="mode-notice" role="status" aria-live="polite" hidden></p>
-    </section>
-    <section id="panel-api" class="mode-panel" aria-labelledby="mode-api" hidden>
-      <h3 class="llm-section-heading">自己的 API Key</h3>
-      <dl class="api-summary">
-        <dt>模型名称</dt><dd id="api-model"></dd>
-        <dt>API Key</dt><dd id="api-key-state"></dd>
-      </dl>
-      <p id="api-note"><button id="configure-api" type="button" disabled>打开原版设置</button>，填写或修改接口地址、API Key 和模型。密钥由 FduNav 保存。</p>
+    </div>
+    <dl class="api-summary">
+      <dt>模型名称</dt><dd id="api-model"></dd>
+      <dt>API Key</dt><dd id="api-key-state"></dd>
+    </dl>
+    <div class="llm-actions">
+      <button id="configure-api" class="secondary-button" type="button">打开原版设置</button>
       <button id="restore-api" type="button" class="primary-button" hidden>启用已保存的 API 配置</button>
       <button id="return-previous" type="button" class="primary-button" hidden>恢复接管前的配置</button>
-    </section>
-    <section id="panel-off" class="mode-panel" aria-labelledby="mode-off" hidden>
-      <h3 class="llm-section-heading" id="off-heading">关闭 LLM</h3>
-      <p id="off-note"></p>
-      <button id="disable-llm" type="button" class="primary-button" hidden>确认关闭 LLM</button>
-    </section>
-    <section id="panel-codex" aria-labelledby="mode-codex" hidden>
+    </div>
+  </section>
+  <section id="panel-off" role="tabpanel" class="mode-panel" aria-labelledby="mode-off" hidden>
+    <h3 class="llm-section-heading" id="off-heading">关闭 LLM</h3>
+    <p id="off-note"></p>
+    <button id="restore-off" type="button" class="primary-button" hidden>恢复原配置并关闭 LLM</button>
+    <button id="disable-llm" type="button" class="primary-button" hidden>确认关闭全局 LLM</button>
+  </section>
+  <section id="panel-codex" role="tabpanel" aria-labelledby="mode-codex" hidden>
     <section class="connector" aria-label="本机连接">
       <div class="connection-controls">
-        <span id="state" role="status">读取中…</span>
+        <span id="state" role="status"></span>
         <div class="connector-actions">
-          <button id="bind-external" class="secondary-button" type="button" hidden>绑定外置助手</button>
-          <button id="stop-codex" class="secondary-button" type="button" hidden>关闭 Codex</button>
-          <button id="start" class="primary-button" type="button" aria-describedby="connection-note" disabled>启动连接</button>
+          <button id="cancel-request" class="secondary-button" type="button" hidden>取消操作</button>
+          <button id="release" class="secondary-button" type="button" hidden>恢复原配置</button>
+          <button id="stop-codex" class="secondary-button" type="button" hidden>停止连接</button>
+          <button id="start" class="primary-button" type="button" disabled>启动连接</button>
         </div>
       </div>
-      <p id="connection-note" role="status" aria-live="polite" hidden></p>
-      <div id="global-option" hidden>
+      <div id="global-option">
         <div>
-          <label for="takeover" id="takeover-label">接管全局 LLM</label>
+          <label for="takeover" id="takeover-label">启动连接时自动接管</label>
           <p id="takeover-note"></p>
         </div>
-        <button type="button" id="takeover" role="switch" class="llm-switch" aria-checked="true"
+        <button type="button" id="takeover" role="switch" class="llm-switch" aria-checked="false"
                 aria-labelledby="takeover-label" aria-describedby="takeover-note" disabled>
           <span class="llm-switch-track" aria-hidden="true"><span></span></span>
         </button>
       </div>
     </section>
-    <form class="llm-panel" id="form" aria-busy="true">
-      <h3 id="heading" class="llm-section-heading">常规</h3>
-      <div class="llm-field llm-enable-field" id="legacy-enable">
-        <label id="llm-enable-label" for="llm-enable">启用</label>
-        <button id="llm-enable" type="button" role="switch" class="llm-switch" aria-checked="false"
-                aria-labelledby="llm-enable-label" aria-describedby="privacy" disabled>
-          <span class="llm-switch-track" aria-hidden="true"><span></span></span>
-        </button>
-      </div>
-      <div class="llm-field address-field">
-        <label for="llm-base-url">接口地址</label>
-        <input id="llm-base-url" type="password" placeholder="自动配对或粘贴本机地址" disabled
-               autocomplete="off" autocapitalize="none" maxlength="2048" spellcheck="false">
-      </div>
+    <p id="preference-error" class="account-error" role="alert" hidden></p>
+    <form class="llm-panel" id="form" hidden>
       <fieldset id="fields" disabled>
-        <div class="llm-field">
-          <label for="llm-api-key">API Key</label>
-          <div class="llm-key-control">
-            <input id="llm-api-key" type="text" autocomplete="off" readonly disabled>
-            <label id="keyWarning" class="llm-clear-key" hidden>
-              <input id="clear" type="checkbox">已备份原密钥，同意在切换成功时清除
-            </label>
-          </div>
-        </div>
         <div class="llm-field">
           <label for="llm-model">模型名称</label>
           <div class="llm-model-control">
@@ -113,33 +107,48 @@
             <button type="button" id="models" class="secondary-button">获取模型</button>
           </div>
         </div>
-        <div class="llm-field">
-          <label for="llm-response-limit">响应上限</label>
-          <div class="llm-limit-control">
-            <input id="llm-response-limit" type="number" step="1" required>
-            <span aria-hidden="true">MiB</span>
+        <div class="llm-field" id="effort-field" hidden>
+          <label for="llm-effort">思考强度</label>
+          <div class="llm-model-control">
+            <select id="llm-effort"></select>
+            <span id="effort-state" role="status"></span>
           </div>
         </div>
-        <section class="llm-prompts" aria-labelledby="llm-prompts-heading">
-          <h3 id="llm-prompts-heading">全局提示词</h3>
-          <div id="prompts"></div>
-        </section>
+        <p id="model-change" role="status" hidden></p>
+        <div id="workspace-section"></div>
+        <fieldset id="editor" hidden>
+          <div class="llm-field">
+            <label for="llm-response-limit">响应上限</label>
+            <div class="llm-limit-control">
+              <input id="llm-response-limit" type="number" step="1" required>
+              <span aria-hidden="true">MiB</span>
+            </div>
+          </div>
+          <section class="llm-prompts" aria-labelledby="llm-prompts-heading">
+            <h3 id="llm-prompts-heading">本次接管的全局提示词</h3>
+            <div id="prompts"></div>
+          </section>
+        </fieldset>
         <div class="llm-actions">
-          <button type="button" id="save" class="primary-button">保存</button>
           <button type="button" id="test" class="secondary-button">测试连接</button>
+          <button type="button" id="save" class="primary-button">保存</button>
+          <button type="button" id="chat" class="secondary-button">打开聊天</button>
         </div>
       </fieldset>
-      <p id="message" class="llm-status" role="status" aria-live="polite" hidden></p>
-      <p id="privacy" class="llm-status"></p>
+      <p id="message" class="llm-status" role="status" hidden></p>
     </form>
-    <section class="agent-settings" aria-label="连接选项">
-      <div id="workspace-section" hidden></div>
-      <div class="llm-actions">
-        <button id="chat" class="secondary-button" type="button" disabled>打开聊天</button>
-      </div>
-    </section>
-    </section>
-  </div>
+  </section>
+  <footer>
+    <button id="disable-plugin" class="secondary-button" type="button" disabled>恢复并禁用插件</button>
+  </footer>
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-description">
+    <h3 id="confirm-title"></h3>
+    <p id="confirm-description"></p>
+    <div class="llm-actions">
+      <button type="button" id="cancel-action" class="secondary-button" autofocus>取消</button>
+      <button type="button" id="confirm-action" class="primary-button">确认</button>
+    </div>
+  </dialog>
 </main>
 </body>
 </html>

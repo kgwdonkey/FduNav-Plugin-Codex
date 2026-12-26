@@ -1,4 +1,5 @@
 import { provider, version } from '../profile.mjs'
+import { effortOptions, selectedEffort } from '../effort.mjs'
 import { spawn, execFileSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { delimiter, isAbsolute, win32 } from 'node:path'
@@ -22,7 +23,7 @@ const overrides = [
 function cliEnv() {
   const env = { ...process.env }
   for (const key of Object.keys(env)) {
-    if (/^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|OPENAI_API_BASE|OSC7577_TOKEN|PROGRAM_RESUME_TOKEN)$/i.test(key)) delete env[key]
+    if (/^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|OPENAI_API_BASE|OSC7577_TOKEN|PROGRAM_RESUME_TOKEN|FDUNAV_CLI_TOKEN|FDUNAV_CLI_PORT|ELECTRON_RUN_AS_NODE)$/i.test(key)) delete env[key]
   }
   return env
 }
@@ -83,13 +84,12 @@ export function windowsCli(dirs, arch = process.arch, exists = existsSync) {
   }
 }
 
-export function executable(onBundle, privateBin) {
+export function executable(onBundle) {
   if (process.env.FDUNAV_CODEX_BIN) {
     const path = process.env.FDUNAV_CODEX_BIN
     if (!isAbsolute(path) || !existsSync(path)) throw new BridgeError(503, '请检查 FDUNAV_CODEX_BIN 的绝对路径。')
-    return path.endsWith('.js') ? [process.execPath, path] : [path]
+    return /\.[cm]?js$/i.test(path) ? [process.execPath, path] : [path]
   }
-  if (privateBin && existsSync(privateBin)) return [privateBin]
   if (process.platform !== 'win32') return ['codex']
   const local = windowsCli((process.env.PATH ?? '').split(delimiter))
   if (local) return [local]
@@ -102,8 +102,10 @@ export function executable(onBundle, privateBin) {
 }
 
 function startProcess(cwd, [file, ...args]) {
+  const env = cliEnv()
+  if (process.versions.electron && file === process.execPath && args.length) env.ELECTRON_RUN_AS_NODE = '1'
   return spawn(file, [...args, 'app-server', '--stdio', ...overrides.flatMap(v => ['-c', v])],
-    { cwd, env: cliEnv(), windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'] })
+    { cwd, env, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'] })
 }
 
 function failure(stage) {
@@ -114,7 +116,12 @@ function failure(stage) {
 // Only the known result types are exposed, never stderr, raw RPC errors or account data.
 async function session(cwd, signal, run, launch) {
   signal.throwIfAborted()
-  const child = launch(cwd)
+  let child
+  try { child = launch(cwd) }
+  catch (error) {
+    if (error instanceof BridgeError) throw error
+    throw new BridgeError(503, '无法启动 Codex，请检查 CLI 和本机权限。')
+  }
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
   const iterator = lines[Symbol.asyncIterator]()
   let sequence = 0
@@ -172,20 +179,26 @@ async function session(cwd, signal, run, launch) {
 
 async function catalog(call) {
   const models = new Set()
+  const efforts = {}
   let cursor = null, preferred, pages = 0
   do {
     if (++pages > 10) throw failure('读取模型列表')
     const result = await call('model/list', { limit: 100, cursor, includeHidden: false })
+    if (!Array.isArray(result.data)) throw failure('读取模型列表')
     for (const item of result.data) {
-      const name = item.model || item.id
-      if (item.hidden || typeof name !== 'string' || !modelPattern.test(name)) continue
+      const name = item?.model || item?.id
+      if (!item || item.hidden || typeof name !== 'string' || name === defaultModel || !modelPattern.test(name)) continue
       models.add(name)
+      const levels = item.supportedReasoningEfforts
+      const options = effortOptions(Array.isArray(levels) ? levels.map(entry => entry?.reasoningEffort) : null,
+        item.defaultReasoningEffort)
+      if (options) efforts[name] = options
       if (item.isDefault) preferred = name
     }
     cursor = result.nextCursor
   } while (cursor && models.size < 500)
   if (!models.size) throw failure('读取模型列表')
-  return { models, preferred: models.has(provider.preferredModel) ? provider.preferredModel : preferred ?? models.values().next().value }
+  return { models, efforts, preferred: models.has(provider.preferredModel) ? provider.preferredModel : preferred ?? models.values().next().value }
 }
 
 async function thread(call, request, model, cwd) {
@@ -266,30 +279,53 @@ async function respond(receive, threadId, turnId, request, onDelta) {
   }
 }
 
-export function createCodex(cwd, launch, workspace = () => cwd, privateBin) {
+export function createCodex(cwd, launch, workspace = () => cwd) {
   let desktopBound = false
+  let available = [], efforts = {}, catalogRevision = 0
   launch ??= dir => {
     let fromDesktop = false
-    const command = executable(() => { fromDesktop = true }, privateBin)
+    const command = executable(() => { fromDesktop = true })
     desktopBound = fromDesktop
     return startProcess(dir, command)
   }
+  function withCatalog(signal, run) {
+    const revision = ++catalogRevision
+    let received = false
+    return session(cwd, signal, async (call, receive) => {
+      const result = await catalog(call)
+      signal.throwIfAborted()
+      received = true
+      if (revision === catalogRevision) {
+        available = [...result.models]
+        efforts = result.efforts
+      }
+      return run(result,call,receive)
+    }, launch).catch(error=>{
+      if (!received && revision === catalogRevision && !signal.aborted) {
+        available = []
+        efforts = {}
+      }
+      throw error
+    })
+  }
   return {
     desktopBound: () => desktopBound,
+    get available() { return available },
+    get efforts() { return efforts },
     models(signal) {
-      return session(cwd, signal, async call => [defaultModel, ...(await catalog(call)).models], launch)
+      return withCatalog(signal, ({models}) => [defaultModel, ...models])
     },
-    chat(request, signal, onDelta) {
-      return session(cwd, signal, async (call, receive) => {
-        const { models, preferred } = await catalog(call)
+    chat(request, signal, onDelta, preferences = {}) {
+      return withCatalog(signal, async ({models, preferred, efforts: current}, call, receive) => {
         const model = request.model === defaultModel ? preferred : request.model
         if (!models.has(model)) throw new BridgeError(404, '模型不在 Codex 列表中，请重新读取模型。')
+        const effort = selectedEffort(Object.hasOwn(current, model) ? current[model] : undefined, preferences[model])
         const threadId = await thread(call, request, model, await workspace())
         const { turn } = await call('turn/start', {
-          threadId, environments: [], input: [{ type: 'text', text: request.input, text_elements: [] }]
+          threadId, ...(effort ? {effort} : {}), environments: [], input: request.input
         })
         return respond(receive, threadId, turn.id, request, onDelta)
-      }, launch)
+      })
     }
   }
 }

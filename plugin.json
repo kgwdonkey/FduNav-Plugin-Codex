@@ -1,15 +1,12 @@
 {
-  "apiVersion": 1,
+  "apiVersion": 2,
   "id": "local.fdunav.codex",
   "name": "Codex 连接",
-  "version": "1.6.1",
-  "description": "在设置 → LLM 连接 Codex、使用自有 API 或关闭 LLM。原版首次需绑定同版本外置助手，随后可一键唤醒。安装和密钥保留步骤见文档。",
-  "nativeHelper": { "entry": "fdunav-codex-helper.cjs" },
-  "permissions": [
-    "llm",
-    "widgets"
-  ],
-  "views": { "settings.llm": "index.html" },
+  "version": "2.1.1",
+  "description": "在 LLM 设置和桌面组件中连接已登录的本机 Codex CLI。支持模型选择、思考强度和独立配置恢复，无需外置助手。",
+  "views": {
+    "settings.llm": "index.html"
+  },
   "widgets": [
     {
       "id": "codex-settings",
@@ -19,5 +16,6 @@
       "height": 720,
       "transparent": false
     }
-  ]
+  ],
+  "main": "backend.mjs"
 }

@@ -3,7 +3,7 @@
 html { scrollbar-width: thin; scrollbar-color: var(--color-border-default) transparent }
 body { background: var(--panel-bg) }
 html[data-appearance="compact"] #mode-heading { color: var(--color-accent) }
-html[data-appearance="compact"] .mode-options button[aria-pressed=true] {
+html[data-appearance="compact"] .mode-options button[aria-selected=true] {
   background: var(--color-bg-hover);
   box-shadow: none;
 }
@@ -25,7 +25,7 @@ body.widget main {
 #widget-close { border-radius: 0 }
 #widget-close:hover:enabled { color: var(--color-danger); background: var(--color-danger-subtle) }
 #widget-status { margin: var(--space-3) var(--space-4); font-size: var(--font-size-sm) }
-.address-field { margin-bottom: var(--space-4) }
+#profile-field { margin-bottom: var(--space-4) }
 .mode-picker, .connector {
   margin-bottom: var(--space-5); padding-bottom: var(--space-4);
   border-bottom: var(--border-width) solid var(--color-border-subtle);
@@ -37,10 +37,9 @@ body.widget main {
 .connector-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end }
 #mode-heading { margin: 0; font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold) }
 #effective { margin: var(--space-2) 0 var(--space-3); font-size: var(--font-size-sm); overflow-wrap: anywhere }
-.mobile { --mode-count: 2; --compact-control-height: var(--size-touch-target); padding: var(--space-3) }
-.mode-options { display: grid; grid-template-columns: repeat(var(--mode-count,3),minmax(0,1fr)); gap: var(--space-2) }
+.mode-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--space-2) }
 .mode-options button { min-width: 0; padding-inline: var(--space-2); overflow-wrap: anywhere }
-.mode-options button[aria-pressed=true] {
+.mode-options button[aria-selected=true] {
   border-color: var(--color-accent); color: var(--color-action);
   background: var(--color-bg-hover); box-shadow: inset 0 0 0 1px var(--color-accent);
 }
@@ -50,20 +49,21 @@ body.widget main {
 }
 .api-summary dt { font-weight: var(--font-weight-medium) }
 .api-summary dd { margin: 0; overflow-wrap: anywhere }
-#configure-api {
-  padding: 0; border: 0; background: transparent; color: var(--color-action);
-  text-decoration: underline; text-underline-offset: .2em;
+.mode-panel > .llm-actions { margin-top: var(--space-5); justify-content: flex-start }
+#recovery-panel {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  margin-top: var(--space-3); gap: var(--space-3); overflow-wrap: anywhere;
 }
-#configure-api:hover { color: var(--color-accent-hover) }
+#recovery { flex: 1 1 var(--size-touch-target) }
+#mode-notice { color: var(--color-success) }
 .mode-panel p, #mode-notice { margin: var(--space-3) 0; font-size: var(--font-size-sm); overflow-wrap: anywhere }
 #mode-notice[role=alert] { color: var(--color-danger) }
 #state { font-weight: var(--font-weight-semibold); overflow-wrap: anywhere }
 #state[data-online=true] { color: var(--color-success) }
-#connection-note {
-  margin: var(--space-2) 0 0; font-size: var(--font-size-sm);
-  line-height: var(--line-height-normal); overflow-wrap: anywhere;
+#workspace-status, #effort-state {
+  margin: 0; font-size: var(--font-size-sm); color: var(--color-text-secondary);
+  align-self: center; overflow-wrap: anywhere;
 }
-#connection-note[role=alert] { color: var(--color-danger) }
 #global-option {
   display: flex; justify-content: space-between; align-items: center; gap: var(--space-3);
   margin-top: var(--space-3);
@@ -80,8 +80,35 @@ body.widget main {
   .connector-actions button:not(.icon-button) { flex: 1 0 auto; padding-inline: var(--space-2) }
 }
 .llm-prompt-toolbar label, .llm-prompt-toggle span { overflow-wrap: anywhere }
-#message { margin-top: var(--space-3); overflow-wrap: anywhere }
-#privacy { line-height: var(--line-height-normal) }
-.agent-settings > .llm-actions { margin-top: var(--space-4) }
+#message, #model-change { margin-top: var(--space-3); overflow-wrap: anywhere; font-size: var(--font-size-sm) }
+#model-change { color: var(--color-text-secondary) }
+#message[role=status] { color: var(--color-success) }
+#recovery-panel[data-kind=dismiss] { color: var(--color-text-secondary) }
+#recovery-panel[data-kind=cleanup] { color: var(--color-text-primary) }
+#message[role=alert] { color: var(--color-danger) }
+footer {
+  border-top: var(--border-width) solid var(--color-border-subtle); padding-top: var(--space-4);
+  margin-top: var(--space-6); display: flex; justify-content: flex-end;
+}
+#disable-plugin { color: var(--color-danger) }
+#confirm {
+  width: min(100% - var(--space-6), 26rem); padding: var(--space-5);
+  background: var(--panel-bg); color: var(--color-text-primary);
+  border: var(--panel-border); border-radius: var(--panel-radius); box-shadow: var(--shadow-lg);
+}
+#confirm::backdrop { background: var(--color-overlay) }
+#confirm-title { font-size: var(--font-size-lg); margin: 0 }
+#confirm-description { margin: var(--space-3) 0 var(--space-5); font-size: var(--font-size-sm); overflow-wrap: anywhere }
+.llm-prompt-section { background: transparent }
+main :is(button, label, dd, p) { overflow-wrap: anywhere; min-width: 0 }
+.connector-actions, .connection-controls > *, .llm-model-control > *, #global-option > div { min-width: 0 }
+@media (max-width: 320px) {
+  .connector-actions, .llm-model-control { width: 100% }
+  .connector-actions button:not(.icon-button), .llm-model-control button { flex: 1 1 auto }
+  .llm-model-control select { flex-basis: 100% }
+  .llm-actions > button { width: 100% }
+  .llm-prompt-body { padding: var(--space-2) }
+}
 #workspace-section .llm-actions { margin-top: var(--space-3); justify-content: flex-start }
 #workspace-section .llm-prompt-section { margin-top: 0 }
+#form > #cancel-request { align-self: flex-end; margin-top: var(--space-2) }
